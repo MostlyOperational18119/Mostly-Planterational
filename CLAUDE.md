@@ -33,15 +33,16 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     VisionSample — LLResult reduced to per-tag robot-frame positions
 │                     ClusterFit — cluster centre from 2–4 of its tags; CellSighting
 │                     FieldFrame — FTC field frame (m, centre) ↔ Pedro (in, corner)
-│                     MirrorFrame — decodes the mirror camera's packed Python output (floor
-│                     balls, free-space sectors, red/blue ROBOT SIGN candidates standing on
-│                     obstacles, hopper) in image terms; not yet wired to a camera
+│                     MirrorFrame — decodes the mirror camera's packed Python output (format v3:
+│                     floor balls, obstacles with edges to ~1°, red/blue ROBOT SIGN candidates
+│                     standing on obstacles, hopper) in image terms; not yet wired to a camera
 │                     MirrorCalibration — mirror pixel radius → floor inches (measured table),
 │                     image angle → robot bearing (forward angle, mirror flip, camera offset)
 │                     FieldMap — walls + fixed structures (HIVES) as rectangles, pose's frame
-│                     RobotTracker — other robots from the free-space sectors, no signs needed:
-│                     split on range jumps, map vetoes structure, alpha-beta tracks (separate
-│                     range/cross gains), closing speed + time to contact; signs vote alliance.
+│                     RobotTracker — other robots from the camera's obstacles, no signs needed:
+│                     map vetoes structure, pieces re-joined in inches (a grey robot's corners
+│                     come as separate pieces), alpha-beta tracks (separate range/cross gains),
+│                     closing speed + time to contact; signs vote alliance.
 │                     Not yet wired to a camera or pose history
 ├── field/            Cell.java — the four HIVE CELLS and their tag IDs (manual §9.9)
 │                     Alliance.java

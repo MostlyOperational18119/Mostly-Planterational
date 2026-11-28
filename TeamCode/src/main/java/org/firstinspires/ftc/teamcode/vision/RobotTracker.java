@@ -9,36 +9,36 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Other robots, tracked over time from the mirror camera's free-space sectors. Signs are not
+ * Other robots, tracked over time from the mirror camera's obstacles. Signs are not
  * needed to find a robot: a robot is whatever stands on the floor that the {@link FieldMap}
  * doesn't explain. A ROBOT SIGN seen on it only adds its alliance, when one is in view.
  * Pure Java (Pedro's {@code Pose} is from its plain core jar): no SDK, no threads.
  *
  * <p>Each new frame ({@link #update}):
  * <ol>
- *   <li>Every sector with an obstacle becomes a floor point (where the obstacle meets the floor),
- *       through the {@link MirrorCalibration}, then into the pose's frame with the robot's pose
- *       <em>at the frame's capture</em>. Points at a wall or on a structure are dropped.</li>
- *   <li>Neighbouring sectors belong to the same object unless their distances jump by more than
- *       {@link #RANGE_JUMP_IN}, the usual way to split a range scan into objects. Each object's
- *       centre is estimated as the mean of its points pushed {@link #ROBOT_HALF_DEPTH_IN}
- *       further along the line of sight: the camera only sees a robot's near face.</li>
+ *   <li>Each obstacle's two ends and nearest point become floor points (where it meets the
+ *       floor), through the {@link MirrorCalibration}, then into the pose's frame with the
+ *       robot's pose <em>at the frame's capture</em>. An obstacle whose three points are all at
+ *       a wall or on a mapped structure is that structure, and dropped.</li>
+ *   <li>The camera splits obstacles on small pixel jumps, since it can't tell inches; here,
+ *       neighbouring pieces less than {@link #JOIN_GAP_IN} apart whose facing ends are within
+ *       {@link #RANGE_JUMP_IN} in distance are joined again. That also joins the corners of a
+ *       robot whose plain faces have no vertical edges between them. An object wider than
+ *       {@link #MAX_OBJECT_WIDTH_IN} is structure the map doesn't know, not a robot.</li>
+ *   <li>Each object's centre is its nearest distance plus {@link #ROBOT_HALF_DEPTH_IN}, along
+ *       the bearing of its middle: the camera only sees a robot's near face.</li>
  *   <li>Objects are matched to tracks, nearest first, within a gate that grows with the time
  *       since the track was last seen. A matched track is updated by an alpha-beta filter
  *       (position and velocity); an unmatched object starts a new track.</li>
- *   <li>Sign candidates in an object's sectors vote on its track's alliance, if they are as
+ *   <li>Sign candidates within an object's span vote on its track's alliance, if they are as
  *       wide as a sign at that distance ({@link #SIGN_MIN_WIDTH_IN}); narrower red/blue patches
  *       on a robot are taken for nectar it is holding.</li>
  *   <li>Tracks not seen for {@link #DROP_AFTER_MS} are dropped; a track that hasn't yet been
  *       seen {@link #CONFIRM_HITS} times is dropped the first frame it is missed.</li>
  * </ol>
  *
- * <p>Accuracy (on simulated frames): along the line of sight, about half an inch, and closing
- * speed within ~3 in/s. Across it, only to a sector: 8° is 7 in at 50 in, so the centre wanders
- * a few inches sideways as sectors join or leave a robot's outline, and sideways speed shows
- * transients up to ~15 in/s. Good enough to avoid a robot coming at us; not yet to predict
- * whether a robot's path will cross ours. The fix is in the camera's format: its rays are 2°
- * apart and its edge scan 0.5°, but it reports only each 8° sector's nearest obstacle.
+ * <p>Accuracy (on simulated frames): see {@code RobotTrackerTest}. Edges come to about a
+ * degree (format v3; v2's 8° sectors made the sideways estimate wander several inches).
  *
  * <p>Known limits: a robot behind another, or in a masked sector, is coasted on its last
  * velocity until dropped. Two robots touching are one object until they part. Two tracks that
@@ -46,8 +46,12 @@ import java.util.List;
  */
 public final class RobotTracker {
 
-    /** Neighbouring sectors further apart than this in distance are different objects. */
+    /** Neighbouring pieces whose facing ends differ more than this in distance stay apart. */
     public static double RANGE_JUMP_IN = 12;
+    /** Pieces closer than this across (inches) can be one object: about a robot's face. */
+    public static double JOIN_GAP_IN = 18;
+    /** Wider than this is structure the map doesn't know (two robots side by side are ~36 in). */
+    public static double MAX_OBJECT_WIDTH_IN = 48;
     /** Obstacle points this close to a wall or structure are taken for it. */
     public static double STRUCTURE_MARGIN_IN = 4;
     /** Half a robot's depth: from the face the camera sees to the robot's centre. */
@@ -59,8 +63,8 @@ public final class RobotTracker {
     /**
      * Alpha-beta gains: how far each sighting moves the position (α) and velocity (β), separately
      * along the line of sight (range, measured to about half an inch) and across it (bearing,
-     * only to a sector: 8° is 7 in at 50 in). Closing speed, what avoidance needs, is a range
-     * quantity, so it can react fast while the sideways estimate is smoothed hard.
+     * to about a degree, but a robot's visible outline changes as it turns). Closing speed, what
+     * avoidance needs, is a range quantity, so it can react fast; sideways is smoothed more.
      */
     public static double ALPHA_RANGE = 0.6, BETA_RANGE = 0.3;
     public static double ALPHA_CROSS = 0.3, BETA_CROSS = 0.05;
@@ -137,9 +141,9 @@ public final class RobotTracker {
     /** One object in one frame. */
     private static final class Detection {
         double x, y, nearX, nearY, nearestIn = Double.POSITIVE_INFINITY;
-        double sumCos, sumSin;          // of the sectors' field bearings, for their mean
         double camX, camY;              // where it was seen from
-        final List<Integer> sectors = new ArrayList<>();
+        double imgStart, imgSpan;       // image angles it covers, for the signs
+        double startIn, endIn;          // distance at each end, for joining
         Track track;
     }
 
@@ -200,80 +204,88 @@ public final class RobotTracker {
     // ---------------------------------------------------------------- step 1-2: objects
 
     private List<Detection> detect(MirrorFrame f, Pose pose) {
-        int n = MirrorFrame.SECTORS;
-        double[] d = new double[n], px = new double[n], py = new double[n];
-        double[] bc = new double[n], bs = new double[n];
-        boolean[] ok = new boolean[n];
-        double c = Math.cos(pose.heading()), s = Math.sin(pose.heading());
+        double h = pose.heading(), c = Math.cos(h), s = Math.sin(h);
         double camX = pose.x() + c * cal.cameraXIn - s * cal.cameraYIn;
         double camY = pose.y() + s * cal.cameraXIn + c * cal.cameraYIn;
-        for (int i = 0; i < n; i++) {
-            double r = f.sectorRadiusPx(i);
-            if (Double.isNaN(r) || Double.isInfinite(r)) continue;
-            double dist = cal.floorDistance(r);
-            if (Double.isNaN(dist)) continue;
-            double b = pose.heading() + cal.bearing(MirrorFrame.sectorAngle(i));
-            double x = camX + dist * Math.cos(b), y = camY + dist * Math.sin(b);
-            if (map.isStructure(x, y, STRUCTURE_MARGIN_IN)) continue;
-            bc[i] = Math.cos(b);
-            bs[i] = Math.sin(b);
-            d[i] = dist;
-            px[i] = x;
-            py[i] = y;
-            ok[i] = true;
+
+        // Pieces: every obstacle that isn't mapped structure, in image-angle order.
+        List<Detection> pieces = new ArrayList<>();
+        for (MirrorFrame.Obstacle o : f.obstacles) {
+            double dn = cal.floorDistance(o.nearRadiusPx);
+            if (Double.isNaN(dn)) continue;                    // beyond the calibration
+            double ds = orElse(cal.floorDistance(o.startRadiusPx), dn);
+            double de = orElse(cal.floorDistance(o.endRadiusPx), dn);
+            double bn = h + cal.bearing(o.nearAngle);
+            double nx = camX + dn * Math.cos(bn), ny = camY + dn * Math.sin(bn);
+            if (onStructure(camX, camY, h + cal.bearing(o.firstRowAngle()), ds)
+                    && onStructure(camX, camY, h + cal.bearing(o.lastRowAngle()), de)
+                    && map.isStructure(nx, ny, STRUCTURE_MARGIN_IN)) {
+                continue;
+            }
+            Detection d = new Detection();
+            d.imgStart = o.startAngle;
+            d.imgSpan = o.span;
+            d.nearestIn = dn;
+            d.nearX = nx;
+            d.nearY = ny;
+            d.startIn = ds;
+            d.endIn = de;
+            pieces.add(d);
+        }
+        Collections.sort(pieces, (a, b) -> Double.compare(a.imgStart, b.imgStart));
+
+        // Join neighbours: close across, and no jump in distance between their facing ends.
+        List<Detection> joined = new ArrayList<>();
+        for (Detection p : pieces) {
+            Detection last = joined.isEmpty() ? null : joined.get(joined.size() - 1);
+            if (last != null && joinable(last, p)) absorb(last, p);
+            else joined.add(p);
+        }
+        if (joined.size() > 1 && joinable(joined.get(joined.size() - 1), joined.get(0))) {
+            absorb(joined.get(joined.size() - 1), joined.get(0));       // across image angle 0
+            joined.remove(0);
         }
 
-        // Link neighbours; start the walk just after a break so no object straddles the start.
-        boolean[] link = new boolean[n];   // link[i]: sector i and i+1 are one object
-        int start = -1;
-        for (int i = 0; i < n; i++) {
-            int j = (i + 1) % n;
-            link[i] = ok[i] && ok[j] && Math.abs(d[i] - d[j]) <= RANGE_JUMP_IN;
-            if (!link[i]) start = j;
-        }
         List<Detection> out = new ArrayList<>();
-        if (start < 0) start = 0;          // linked all the way round: one object
-        Detection cur = null;
-        for (int k = 0; k < n; k++) {
-            int i = (start + k) % n;
-            if (ok[i]) {
-                if (cur == null) cur = new Detection();
-                cur.sectors.add(i);
-                cur.sumCos += bc[i];
-                cur.sumSin += bs[i];
-                if (d[i] < cur.nearestIn) {
-                    cur.nearestIn = d[i];
-                    cur.nearX = px[i];
-                    cur.nearY = py[i];
-                }
-            }
-            if (cur != null && !link[i]) {
-                finish(cur, camX, camY);
-                out.add(cur);
-                cur = null;
-            }
-        }
-        if (cur != null) {
-            finish(cur, camX, camY);
-            out.add(cur);
+        for (Detection d : joined) {
+            if (d.imgSpan * d.nearestIn > MAX_OBJECT_WIDTH_IN) continue;
+            double mid = h + cal.bearing(MirrorFrame.wrap(d.imgStart + d.imgSpan / 2));
+            double r = d.nearestIn + ROBOT_HALF_DEPTH_IN;
+            d.x = camX + r * Math.cos(mid);
+            d.y = camY + r * Math.sin(mid);
+            d.camX = camX;
+            d.camY = camY;
+            out.add(d);
         }
         return out;
     }
 
-    /**
-     * The centre: along the sectors' mean bearing, at the nearest face point's distance plus half
-     * a robot. Distance is what the camera measures well (about half an inch); bearing only to a
-     * sector (8°). Averaging the face points instead made the centre jump each time a sector
-     * entered or left the outline, because the points near a robot's edges sit further back.
-     */
-    private static void finish(Detection det, double camX, double camY) {
-        double len = Math.hypot(det.sumCos, det.sumSin);
-        double ux = det.sumCos / len, uy = det.sumSin / len;
-        double r = det.nearestIn + ROBOT_HALF_DEPTH_IN;
-        det.x = camX + r * ux;
-        det.y = camY + r * uy;
-        det.camX = camX;
-        det.camY = camY;
+    private boolean onStructure(double camX, double camY, double bearing, double dist) {
+        return map.isStructure(camX + dist * Math.cos(bearing), camY + dist * Math.sin(bearing),
+                STRUCTURE_MARGIN_IN);
+    }
+
+    /** b follows a counter-clockwise in the image, close across and at about the same distance. */
+    private static boolean joinable(Detection a, Detection b) {
+        double gap = MirrorFrame.wrap(b.imgStart - (a.imgStart + a.imgSpan));
+        if (gap > Math.PI) return false;                       // b isn't after a
+        return gap * Math.min(a.endIn, b.startIn) <= JOIN_GAP_IN
+                && Math.abs(a.endIn - b.startIn) <= RANGE_JUMP_IN;
+    }
+
+    private static void absorb(Detection a, Detection b) {
+        a.imgSpan = Math.min(2 * Math.PI, MirrorFrame.wrap(b.imgStart + b.imgSpan - a.imgStart));
+        if (a.imgSpan == 0) a.imgSpan = 2 * Math.PI;
+        a.endIn = b.endIn;
+        if (b.nearestIn < a.nearestIn) {
+            a.nearestIn = b.nearestIn;
+            a.nearX = b.nearX;
+            a.nearY = b.nearY;
+        }
+    }
+
+    private static double orElse(double v, double fallback) {
+        return Double.isNaN(v) ? fallback : v;
     }
 
     // ---------------------------------------------------------------- step 3: tracks
@@ -353,12 +365,10 @@ public final class RobotTracker {
 
     private void vote(MirrorFrame f, List<Detection> found) {
         for (MirrorFrame.Patch p : f.patches) {
-            int sector = (int) (p.imageAngle / MirrorFrame.SECTOR_RAD) % MirrorFrame.SECTORS;
             for (Detection det : found) {
-                if (det.track == null || !det.sectors.contains(sector)) continue;
-                // The sign stands on the robot's face, about where that sector meets the floor.
-                double dist = cal.floorDistance(f.sectorRadiusPx(sector));
-                if (Double.isNaN(dist) || p.angularWidth * dist < SIGN_MIN_WIDTH_IN) break;
+                if (det.track == null || MirrorFrame.wrap(p.imageAngle - det.imgStart) >= det.imgSpan) continue;
+                // The sign stands on the robot's face, about as far away as the face meets the floor.
+                if (p.angularWidth * det.nearestIn < SIGN_MIN_WIDTH_IN) break;
                 if (p.colour == Alliance.RED) det.track.redVotes++;
                 else det.track.blueVotes++;
                 break;
