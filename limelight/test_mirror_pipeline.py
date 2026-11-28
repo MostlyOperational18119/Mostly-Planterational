@@ -169,6 +169,89 @@ class MirrorPipelineTest(unittest.TestCase):
         for ang in (30, 200, 300, 150):
             self.assertEqual(scan[int(ang // mp.SECTOR_DEG)], math.inf)
 
+    # ------------------------------------------------------------ vertical edges
+
+    def grey_robot(self, img, a0=200, a1=220, r0=300, sign=False):
+        """A robot the floor's colour, seen corner-on: two faces in slightly different greys
+        (lit and shaded), from r0 out to the rim. Its vertical corners image as radial lines
+        at a0, the middle and a1; it has no colour, and no sign unless asked."""
+        mid = (a0 + a1) / 2.0
+        lit = np.array([at(a0, r0), at(mid, r0), at(mid, 480), at(a0, 480)], np.int32)
+        shade = np.array([at(mid, r0), at(a1, r0), at(a1, 480), at(mid, 480)], np.int32)
+        cv2.fillPoly(img, [lit], (150, 150, 150))
+        cv2.fillPoly(img, [shade], (112, 112, 112))
+        if sign:
+            cv2.fillPoly(img, [np.array([at(a0 + 3, r0 + 40), at(a1 - 3, r0 + 40),
+                                         at(a1 - 3, r0 + 80), at(a0 + 3, r0 + 80)], np.int32)], RED)
+        return img
+
+    def test_a_floor_coloured_robot_is_invisible_by_colour_alone(self):
+        mp.EDGE_DETECT = False
+        try:
+            scan = decode(run(self.grey_robot(scene())))["scan"]
+        finally:
+            mp.EDGE_DETECT = True
+        for sec in (25, 26, 27):
+            self.assertEqual(scan[sec], math.inf, "sector %d" % sec)
+
+    def test_its_vertical_edges_find_it_from_where_it_meets_the_floor(self):
+        scan = decode(run(self.grey_robot(scene())))["scan"]
+        # 200-220 degrees: sectors 25 (200-208), 26, 27 (216-224). Its base chord is nearest
+        # mid-face: 300 cos 5 = 299.
+        for sec in (25, 26, 27):
+            self.assertAlmostEqual(scan[sec], 300, delta=6, msg="sector %d" % sec)
+        # Nothing else in view grew an obstacle (24 and 28 may catch a corner edge's drift).
+        for sec, r in enumerate(scan):
+            if sec not in (10, 11, 12, 24, 25, 26, 27, 28):
+                self.assertEqual(r, math.inf, "sector %d" % sec)
+
+    def test_a_sign_on_a_grey_robot_is_a_sign_not_a_ball(self):
+        d = decode(run(self.grey_robot(scene(), sign=True)))
+        reds =[p for p in d["patches"] if p[3] == mp.RED]
+        self.assertEqual(len(reds), 1)
+        self.assertLess(angle_diff(reds[0][0], 210), 1)
+        self.assertFalse([b for b in d["balls"] if angle_diff(b[0], 210) < 10 and b[1] > 300])
+
+    def test_edges_survive_mild_blur_and_sensor_noise(self):
+        # 3 px of blur and noise sigma 8 (of 255): still found, no false sectors. (Swept off-line
+        # up to 5 px of blur: still no false sectors, but a faint corner, a 16-level step, is
+        # found late, up to 100 px further out. Focus the dome.)
+        img = cv2.GaussianBlur(self.grey_robot(scene()).astype(np.float32), (0, 0), 1.5)
+        img += np.random.default_rng(1).normal(0, 8, img.shape)
+        scan = decode(run(np.clip(img, 0, 255).astype(np.uint8)))["scan"]
+        for sec in (25, 26, 27):
+            self.assertAlmostEqual(scan[sec], 305, delta=20, msg="sector %d" % sec)
+        for sec, r in enumerate(scan):
+            if sec not in (10, 11, 12, 24, 25, 26, 27, 28):
+                self.assertEqual(r, math.inf, "sector %d" % sec)
+
+    def test_balls_beside_a_grey_robot_stay_balls(self):
+        img = self.grey_robot(scene())
+        cv2.circle(img, at(210, 260), 10, YELLOW, -1)     # on the floor just in front of it
+        d = decode(run(img))
+        self.assertTrue([b for b in d["balls"] if angle_diff(b[0], 210) < 1 and b[2] == mp.POLLEN])
+
+    def test_faint_tile_seams_are_not_edges(self):
+        img = scene()
+        for k in range(-4, 5):                            # a 24 in grid, ~80 px, off-centre
+            x = int(CX + 37 + 80 * k)
+            y = int(CY + 23 + 80 * k)
+            cv2.line(img, (x, 0), (x, H), (120, 120, 120), 1)
+            cv2.line(img, (0, y), (W, y), (120, 120, 120), 1)
+        cv2.line(img, at(330, 160), at(330, 470), (120, 120, 120), 1)   # one exactly radial
+        scan = decode(run(img))["scan"]
+        for sec, r in enumerate(scan):
+            if sec not in (10, 11, 12):
+                self.assertEqual(r, math.inf, "sector %d" % sec)
+
+    def test_known_limit_white_tape_exactly_along_a_ray_reads_as_an_edge(self):
+        # Bright tape lying exactly along a ray looks like a vertical edge. The Control Hub has
+        # to veto it with the field map and the pose. This test pins the behaviour.
+        img = scene()
+        cv2.line(img, at(330, 200), at(330, 470), (245, 245, 245), 3)
+        scan = decode(run(img))["scan"]
+        self.assertAlmostEqual(scan[41], 200, delta=6)   # 328-336 degrees
+
     def test_masked_sector_hides_balls_and_reads_no_data(self):
         mp.MASK_SECTORS = [(24.0, 40.0)]       # covers sectors 3 (24-32) and 4 (32-40) fully
         d = decode(run(scene()))

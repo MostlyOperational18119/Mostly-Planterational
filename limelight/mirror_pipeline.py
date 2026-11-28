@@ -6,7 +6,9 @@ our own robot in the middle, the floor further out, and the far field squeezed i
 edge. Each frame this script finds:
 
   * balls: pollen (yellow), red nectar and blue nectar, as an image angle and a pixel radius;
-  * free space: in 45 sectors of 8 degrees, how far out the floor is clear (robots, walls);
+  * free space: in 45 sectors of 8 degrees, how far out the floor is clear (robots, walls).
+    An obstacle starts where the floor stops looking like floor (colour), or where vertical
+    edges start (shape), whichever is nearer; see "Vertical edges" below;
   * sign candidates: red or blue patches standing on an obstacle, not lying on the floor. Every
     robot carries ROBOT SIGNS with a solid red or blue rectangle at least 6.5 x 2.5 in, on two
     surfaces at least 90 degrees apart (R401, R402), so these give other robots' alliances;
@@ -18,6 +20,16 @@ Anything further out is on something: a red or blue one is a sign candidate, a y
 held by another robot) is dropped. The Control Hub groups obstacle sectors into robots, removes
 the walls and HIVE with the Pinpoint pose, and tells a sign from a held nectar ball by its angular
 width at that robot's distance (6.5 in against 3.6 in).
+
+Vertical edges: with the camera's axis vertical, every vertical edge in the world (a robot's
+corners, standoffs, channel and wheel sides, wall posts) images as a RADIAL line. So a robot
+shows up even when it is the floor's colour, or faces us with its signs on its sides: the scan
+unwraps the ring into a polar image (one row per 0.5 degrees), and looks along each row for a
+run of pixels with strong contrast across angles and little along the radius. The run's inner
+end is the edge's foot, where the robot meets the floor. Edges beside ball-coloured pixels don't
+count (balls, signs and coloured tape have their own handling). Floor tape and tile seams
+mostly cross the rays, so they fail the "radial" test; one lying exactly along a ray can still
+fool it, which the Control Hub can veto with the field map and the pose.
 
 It does NOT turn pixels into inches. The mirror calibration (pixel radius -> floor distance) and
 the camera's orientation on the robot live on the Control Hub, in MirrorFrame / its source, where
@@ -100,6 +112,15 @@ SECTOR_DEG = 8
 SECTORS = 360 // SECTOR_DEG   # 45
 RAYS_PER_SECTOR = 4           # 180 rays in all; each sector reports its nearest obstacle
 OBSTACLE_RUN_PX = 3           # this many non-floor pixels in a row make an obstacle (not noise)
+COLOUR_MARGIN_PX = 4          # pixels this close to a ball colour count as floor, and edges there
+                              # don't count: a blurred ball's halo is neither grey nor coloured
+
+# ---------------------------------------------------------------- vertical edges (radial lines)
+EDGE_DETECT = True
+EDGE_ROWS = 720               # polar rows: 0.5 degrees each, 4 per ray, 16 per sector
+EDGE_MIN_CONTRAST = 12        # brightness step across the edge (0-255) that counts; tune on the field
+EDGE_RATIO = 2.0              # contrast across angles must be this many times that along the radius
+EDGE_RUN_PX = 12              # this long a radial run makes a vertical edge, not a speck or a seam
 
 # ---------------------------------------------------------------- hopper (optional)
 # Rectangle (x0, y0, x1, y1) in full-image pixels where the hopper shows, or None.
@@ -181,9 +202,18 @@ def _prepare(shape, cx, cy, r_in, r_out):
     flat = py * (x1 - x0) + px
     ray_masked = np.array([_masked(d) for d in ray_deg])
 
+    # Polar maps for the edge scan: row i is image angle (i + 0.5) * 360 / EDGE_ROWS degrees,
+    # column j is radius R_INNER + j, in crop coordinates.
+    row_deg = (np.arange(EDGE_ROWS) + 0.5) * 360.0 / EDGE_ROWS
+    th = np.radians(row_deg)[:, None]
+    map_x = (cx + radii[None, :] * np.cos(th) - x0).astype(np.float32)
+    map_y = (cy - radii[None, :] * np.sin(th) - y0).astype(np.float32)
+    row_masked = np.array([_masked(d) for d in row_deg])
+
     _cache.clear()
     _cache.update(key=key, crop=(x0, y0, x1, y1), ring=ring_u8, ray_flat=flat,
-                  ray_masked=ray_masked, radii=radii)
+                  ray_masked=ray_masked, radii=radii, map_x=map_x, map_y=map_y,
+                  row_masked=row_masked)
     return _cache
 
 
@@ -238,15 +268,59 @@ def _angular_width_deg(contour, cx, cy, centre_deg):
     return float(rel.max() - rel.min())
 
 
-def _scan(obstacle, g):
-    """Per sector, the radius of the nearest obstacle run, or None if clear; -1 if masked.
-    Also each ray's own first obstacle radius (inf if clear), for the on-the-floor test."""
+def _first_run(b, k):
+    """Per row of boolean b, the column where the first run of k Trues starts, or -1."""
+    n = b.shape[1] - k + 1
+    if n <= 0:
+        return np.full(b.shape[0], -1)
+    run = b[:, :n].copy()
+    for i in range(1, k):
+        run &= b[:, i:n + i]
+    return np.where(run.any(axis=1), run.argmax(axis=1), -1)
+
+
+def _edge_rows(v, near_colour_u8, g):
+    """Per polar row, the radius where the first vertical edge (a radial run) starts; inf if none.
+
+    v is the brightness (HSV V) of the crop; near_colour_u8 is every pixel within
+    COLOUR_MARGIN_PX of a ball colour.
+    """
+    mx, my = g["map_x"], g["map_y"]
+    p = cv2.remap(v, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    p = np.vstack([p[-1:], p, p[:1]])                     # angle wraps round: pad a row each way
+    # Sobel 3x3 answers 4x the step across two samples; /4 makes both "contrast across the edge".
+    across = np.abs(cv2.Sobel(p, cv2.CV_32F, 0, 1, ksize=3))[1:-1] / 4.0   # across angles
+    along = np.abs(cv2.Sobel(p, cv2.CV_32F, 1, 0, ksize=3))[1:-1] / 4.0    # along the radius
+    edge = (across >= EDGE_MIN_CONTRAST) & (across >= EDGE_RATIO * along)
+
+    # Not beside a ball, sign or coloured tape; widened once more across rows, since rows near
+    # the rim are ~4 px apart.
+    near = cv2.remap(near_colour_u8, mx, my, cv2.INTER_NEAREST) > 0
+    near = near | np.roll(near, 1, axis=0) | np.roll(near, -1, axis=0)
+    edge &= ~near
+    edge[g["row_masked"]] = False
+
+    # A real vertical edge is rarely exactly radial (camera tilt, mirror off-centre): let a run
+    # drift to the next row.
+    edge = edge | np.roll(edge, 1, axis=0) | np.roll(edge, -1, axis=0)
+    first = _first_run(edge, EDGE_RUN_PX)
+    return np.where(first >= 0, g["radii"][np.maximum(first, 0)], np.inf)
+
+
+def _scan(obstacle, edge_rows, g):
+    """Per sector, the radius of the nearest obstacle, or None if clear; -1 if masked. Also each
+    ray's own first obstacle radius (inf if clear), for the on-the-floor test.
+
+    obstacle: crop-sized bool, not floor by colour. edge_rows: per polar row, where vertical
+    edges start (or None to skip). Each ray takes the nearer of the two.
+    """
     samples = obstacle.reshape(-1)[g["ray_flat"]]          # rays x radii, bool
-    run = samples[:, : samples.shape[1] - OBSTACLE_RUN_PX + 1].copy()
-    for k in range(1, OBSTACLE_RUN_PX):
-        run &= samples[:, k: samples.shape[1] - OBSTACLE_RUN_PX + 1 + k]
-    hit = run.any(axis=1)
-    first = np.where(hit, run.argmax(axis=1), -1)
+    first = _first_run(samples, OBSTACLE_RUN_PX)
+    ray_hit = np.where(first >= 0, g["radii"][np.maximum(first, 0)], np.inf)
+    if edge_rows is not None:
+        ray_hit = np.minimum(ray_hit, edge_rows.reshape(len(ray_hit), -1).min(axis=1))
+    ray_hit = np.where(g["ray_masked"], np.inf, ray_hit)
+
     out = []
     for s in range(SECTORS):
         rays = range(s * RAYS_PER_SECTOR, (s + 1) * RAYS_PER_SECTOR)
@@ -254,9 +328,8 @@ def _scan(obstacle, g):
         if not live:
             out.append(-1)
             continue
-        hits = [g["radii"][first[r]] for r in live if first[r] >= 0]
-        out.append(min(hits) if hits else None)
-    ray_hit = np.where(first >= 0, g["radii"][np.maximum(first, 0)], np.inf)
+        hit = min(ray_hit[r] for r in live)
+        out.append(None if hit == np.inf else float(hit))
     return out, ray_hit
 
 
@@ -306,10 +379,15 @@ def runPipeline(image, llrobot):
 
     # Free space: anything that is neither grey floor nor ball-coloured is an obstacle. Ball
     # colours count as floor so a ball (or red/blue tape) never blocks its own ray.
+    # The margin round them counts too: a blurred ball has a half-saturated halo that is
+    # neither grey nor ball-coloured, and would otherwise block its own ray.
+    colour = masks[0][1] | masks[1][1] | masks[2][1]
+    k = 2 * COLOUR_MARGIN_PX + 1
+    near_colour = cv2.dilate(colour, np.ones((k, k), np.uint8))
     floor = (hsv[:, :, 1] <= FLOOR_MAX_S) & (hsv[:, :, 2] >= FLOOR_MIN_V)
-    for _, m in masks:
-        floor |= m > 0
-    scan, ray_hit = _scan(~floor, g)
+    floor |= near_colour > 0
+    edge_rows = _edge_rows(hsv[:, :, 2], near_colour, g) if EDGE_DETECT else None
+    scan, ray_hit = _scan(~floor, edge_rows, g)
     scan_bytes = [_scan_byte(r, r_in, r_out) for r in scan]
 
     # Coloured blobs, in full-image coordinates. Nearer than the first obstacle on its ray: on
