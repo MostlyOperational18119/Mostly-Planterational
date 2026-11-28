@@ -86,6 +86,9 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 
 limelight/            mirror_pipeline.py — Limelight 3A Python pipeline for the omnidirectional
                       mirror camera (paste into the Limelight UI; this copy is the source of truth).
+                      Obstacles (robots) start where the floor stops looking like floor, or where
+                      vertical edges start — they image as radial lines, so a robot the floor's
+                      colour, or facing us with its signs out of view, still shows.
                       Output: 32 packed 24-bit integers, because LLResult.getPythonOutput() keeps
                       only 32 — the format is in its docstring and MirrorFrame; change both.
                       test_mirror_pipeline.py — synthetic-image tests (numpy + opencv-python-headless
