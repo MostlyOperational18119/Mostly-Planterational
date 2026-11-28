@@ -5,7 +5,7 @@ Tests for mirror_pipeline.py on synthetic mirror images. Off the robot, plain Py
     .venv/bin/python -m unittest limelight/test_mirror_pipeline.py
 
 The images are drawn, not photographed: a grey floor ring, coloured discs for balls, a green
-block for a robot. They prove the geometry, the filters and the packing, not the colour
+block for a robot carrying a blue ROBOT SIGN and a held pollen. They prove the geometry, the filters and the packing, not the colour
 thresholds, which only the field under event lighting can tune.
 
 `python test_mirror_pipeline.py golden` prints the packed output of the standard scene, which
@@ -38,7 +38,8 @@ def at(angle_deg, r):
 
 
 def scene():
-    """Floor ring, our robot in the middle, three balls, one robot-coloured block, a tape line."""
+    """Floor ring, our robot in the middle, four balls on the floor, a tape line, and another
+    robot: a green block from r 350 across 84-100 degrees, with a blue sign and a pollen on it."""
     img = np.zeros((H, W, 3), np.uint8)
     cv2.circle(img, (int(CX), int(CY)), mp.R_OUTER + 5, GREY, -1)
     cv2.circle(img, (int(CX), int(CY)), mp.R_INNER - 5, (20, 20, 20), -1)
@@ -47,6 +48,10 @@ def scene():
     cv2.circle(img, at(300, 420), 3, BLUE, -1)           # a far ball, ~6 px across
     block = np.array([at(84, 350), at(100, 350), at(100, 480), at(84, 480)], np.int32)
     cv2.fillPoly(img, [block], GREEN)
+    sign = np.array([at(87, 380), at(97, 380), at(97, 430), at(87, 430)], np.int32)
+    cv2.fillPoly(img, [sign], BLUE)                       # ~10 degrees wide, on the robot
+    cv2.circle(img, at(85.5, 455), 6, YELLOW, -1)         # pollen held on the robot
+    cv2.circle(img, at(92, 320), 10, RED, -1)             # red nectar on the floor in front of it
     cv2.line(img, at(150, 200), at(150, 460), RED, 2)    # red tape: floor, not a ball
     return img
 
@@ -57,9 +62,15 @@ def decode(out):
     hdr = out[0]
     r_in, r_out = out[4] >> 12, out[4] & 0xFFF
     balls = []
-    for v in out[mp.BALL_SLOT0:mp.SCAN_SLOT0]:
+    for v in out[mp.BALL_SLOT0:mp.PATCH_SLOT0]:
         if v:
             balls.append(((v >> 14) * 360.0 / 1024, ((v >> 2) & 0xFFF) / 4.0, v & 3))
+    patches = []
+    for v in out[mp.PATCH_SLOT0:mp.SCAN_SLOT0]:
+        if v:
+            patches.append(((v >> 14) * 360.0 / 1024, ((v >> 8) & 63) / 2.0,
+                            r_in + ((v >> 1) & 127) / 127.0 * (r_out - r_in),
+                            mp.BLUE if v & 1 else mp.RED))
     scan = []
     for v in out[mp.SCAN_SLOT0:]:
         for b in (v >> 16, (v >> 8) & 0xFF, v & 0xFF):
@@ -68,7 +79,8 @@ def decode(out):
     return dict(magic=hdr >> 16, version=(hdr >> 8) & 0xFF, flags=hdr & 0xFF, check=out[1],
                 frame=out[2], seen=out[3] >> 16, hopper=((out[3] >> 12) & 15, (out[3] >> 8) & 15,
                                                          (out[3] >> 4) & 15),
-                r_in=r_in, r_out=r_out, balls=balls, scan=scan)
+                patches_seen=out[3] & 15, r_in=r_in, r_out=r_out, balls=balls,
+                patches=patches, scan=scan)
 
 
 def run(img, llrobot=None):
@@ -101,17 +113,46 @@ class MirrorPipelineTest(unittest.TestCase):
         a, b = decode(run(scene()))["frame"], decode(run(scene()))["frame"]
         self.assertEqual(b, (a + 1) & 0xFFFFFF)
 
-    def test_finds_the_three_balls_nearest_first(self):
+    def test_finds_the_four_floor_balls_nearest_first(self):
         d = decode(run(scene()))
-        self.assertEqual(d["seen"], 3)
-        self.assertEqual([t for _, _, t in d["balls"]], [mp.RED, mp.POLLEN, mp.BLUE])
-        for (ang, rad, _), (want_a, want_r) in zip(d["balls"], [(200, 250), (30, 300), (300, 420)]):
+        self.assertEqual(d["seen"], 4)
+        self.assertEqual([t for _, _, t in d["balls"]], [mp.RED, mp.POLLEN, mp.RED, mp.BLUE])
+        want = [(200, 250), (30, 300), (92, 320), (300, 420)]
+        for (ang, rad, _), (want_a, want_r) in zip(d["balls"], want):
             self.assertLess(angle_diff(ang, want_a), 0.6)
             self.assertAlmostEqual(rad, want_r, delta=0.75)
 
     def test_tape_line_is_not_a_ball(self):
-        types = [t for _, _, t in decode(run(scene()))["balls"]]
-        self.assertEqual(types.count(mp.RED), 1)
+        for ang, _, _ in decode(run(scene()))["balls"]:
+            self.assertGreater(angle_diff(ang, 150), 5)
+
+    def test_sign_on_the_robot_is_a_blue_patch_not_a_ball(self):
+        d = decode(run(scene()))
+        self.assertEqual(d["patches_seen"], 1)
+        (ang, wid, rad, typ), = d["patches"]
+        self.assertEqual(typ, mp.BLUE)
+        self.assertLess(angle_diff(ang, 92), 1)
+        self.assertAlmostEqual(wid, 10, delta=1)
+        self.assertAlmostEqual(rad, 405, delta=6)
+        self.assertNotIn(mp.BLUE, [t for a, _, t in d["balls"] if angle_diff(a, 92) < 10])
+
+    def test_pollen_held_on_a_robot_is_dropped(self):
+        d = decode(run(scene()))
+        self.assertFalse([b for b in d["balls"] if angle_diff(b[0], 85.5) < 3 and b[1] > 400])
+        self.assertEqual(d["patches_seen"], 1)
+
+    def test_known_limit_a_sign_with_nothing_solid_in_front_reads_as_a_ball(self):
+        # The on-the-floor test needs something non-floor nearer than the sign on its ray. A
+        # sign on a robot whose lower body looks like floor (bare grey aluminium) is therefore
+        # sent as a nectar ball, and the robot itself is invisible to the free-space scan. Only
+        # its size gives it away (a 6.5 in rectangle, not a 3.6 in ball), which needs the mirror
+        # calibration, so the Control Hub would have to check it. This test pins the behaviour.
+        img = scene()
+        cv2.fillPoly(img, [np.array([at(250, 300), at(262, 300), at(262, 340), at(250, 340)],
+                                    np.int32)], RED)
+        d = decode(run(img))
+        self.assertEqual(d["patches_seen"], 1)          # only the real sign
+        self.assertTrue([b for b in d["balls"] if angle_diff(b[0], 256) < 2 and b[2] == mp.RED])
 
     def test_free_space_sees_the_block_and_nothing_else(self):
         scan = decode(run(scene()))["scan"]
@@ -140,7 +181,7 @@ class MirrorPipelineTest(unittest.TestCase):
         for i in range(15):
             cv2.circle(img, at(i * 24 + 5, 200 + i * 15), 6, YELLOW, -1)
         d = decode(run(img))
-        self.assertEqual(d["seen"], 18)
+        self.assertEqual(d["seen"], 19)
         self.assertTrue(d["flags"] & mp.FLAG_TRUNCATED)
         self.assertEqual(len(d["balls"]), mp.MAX_BALLS)
         radii = [r for _, r, _ in d["balls"]]
@@ -175,7 +216,8 @@ class MirrorPipelineTest(unittest.TestCase):
         img = cv2.resize(scene(), (640, 480))
         llrobot = [1, CX / 2, CY / 2, mp.R_INNER // 2, mp.R_OUTER // 2, 0, 0, 0]
         d = decode(run(img, llrobot))
-        self.assertEqual(sorted(t for _, _, t in d["balls"]), [mp.POLLEN, mp.RED, mp.BLUE])
+        self.assertEqual(sorted(t for _, _, t in d["balls"]), [mp.POLLEN, mp.RED, mp.RED, mp.BLUE])
+        self.assertEqual([p[3] for p in d["patches"]], [mp.BLUE])
 
 
 def golden():

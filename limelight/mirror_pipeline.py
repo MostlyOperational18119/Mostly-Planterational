@@ -7,7 +7,17 @@ edge. Each frame this script finds:
 
   * balls: pollen (yellow), red nectar and blue nectar, as an image angle and a pixel radius;
   * free space: in 45 sectors of 8 degrees, how far out the floor is clear (robots, walls);
+  * sign candidates: red or blue patches standing on an obstacle, not lying on the floor. Every
+    robot carries ROBOT SIGNS with a solid red or blue rectangle at least 6.5 x 2.5 in, on two
+    surfaces at least 90 degrees apart (R401, R402), so these give other robots' alliances;
   * the hopper: how many balls of each colour are in a fixed area of the image (optional).
+
+A coloured blob counts as lying on the floor only if it is nearer than the first obstacle along
+its ray (free-space pixels treat ball colours as floor, so a ball never blocks its own ray).
+Anything further out is on something: a red or blue one is a sign candidate, a yellow one (pollen
+held by another robot) is dropped. The Control Hub groups obstacle sectors into robots, removes
+the walls and HIVE with the Pinpoint pose, and tells a sign from a held nectar ball by its angular
+width at that robot's distance (6.5 in against 3.6 in).
 
 It does NOT turn pixels into inches. The mirror calibration (pixel radius -> floor distance) and
 the camera's orientation on the robot live on the Control Hub, in MirrorFrame / its source, where
@@ -24,17 +34,22 @@ exactly. MirrorFrame.java decodes it; change both together and bump VERSION.
 
   [0]  header    MAGIC(8) << 16 | VERSION(8) << 8 | flags(8)
                  flags: 1 = balls truncated (more seen than sent), 2 = hopper area enabled,
-                        4 = geometry overridden from llrobot
+                        4 = geometry overridden from llrobot, 8 = sign candidates truncated
   [1]  check     CHECK_WORD; the Control Hub rejects the frame unless it arrives exactly,
                  which proves 24-bit integers survive the trip
   [2]  frame     frame counter, wraps at 2^24; repeated results have the same number
   [3]  counts    ballsSeen(8) << 16 | hopperPollen(4) << 12 | hopperRed(4) << 8 | hopperBlue(4) << 4
+                 | patchesSeen(4)
   [4]  geometry  R_INNER(12) << 12 | R_OUTER(12), in pixels
-  [5..16]  balls, nearest first (smallest radius), up to 12; 0 = no ball
+  [5..12]  balls on the floor, nearest first (smallest radius), up to 8; 0 = no ball
                  angle(10) << 14 | radius in quarter pixels(12) << 2 | type(2)
                  angle: image angle, 1024 steps per turn, counter-clockwise from image +x
                         (image up is 90 degrees)
                  type: 1 pollen, 2 red nectar, 3 blue nectar
+  [13..16] sign candidates, nearest first, up to 4; 0 = none
+                 angle(10) << 14 | angular width in half degrees(6) << 8 | radius(7) << 1 | colour(1)
+                 radius: R_INNER + r / 127 * (R_OUTER - R_INNER) px, of the patch's centre
+                 colour: 0 red, 1 blue. Width is at least 1, so a real patch is never 0
   [17..31] free space, 3 sectors per slot (sector 3k in the top byte), 45 sectors:
                  sector i covers image angles [8i, 8i + 8) degrees
                  0 = no data (masked, e.g. the mast), 255 = clear out to R_OUTER,
@@ -91,17 +106,25 @@ OBSTACLE_RUN_PX = 3           # this many non-floor pixels in a row make an obst
 HOPPER_ROI = None
 HOPPER_MIN_AREA_PX = 30
 
+# ---------------------------------------------------------------- sign candidates
+# A ROBOT SIGN's colour rectangle is 6.5 x 2.5 in at least; at 12 ft that is still ~20 px of
+# area at 1280x960. Smaller red/blue patches on an obstacle are dropped as noise.
+MIN_PATCH_AREA_PX = 20
+
 DRAW = True                   # annotate the stream; turn off to save a few ms
 
 # ---------------------------------------------------------------- wire format
 MAGIC = 0xB1
-VERSION = 1
+VERSION = 2
 CHECK_WORD = 0xA5C3E7
 OUT_SLOTS = 32
-MAX_BALLS = 12
+MAX_BALLS = 8
+MAX_PATCHES = 4
 BALL_SLOT0 = 5
-SCAN_SLOT0 = BALL_SLOT0 + MAX_BALLS  # 17
-FLAG_TRUNCATED, FLAG_HOPPER, FLAG_OVERRIDE = 1, 2, 4
+PATCH_SLOT0 = BALL_SLOT0 + MAX_BALLS       # 13
+SCAN_SLOT0 = PATCH_SLOT0 + MAX_PATCHES     # 17
+RAY_DEG = SECTOR_DEG / RAYS_PER_SECTOR     # 2
+FLAG_TRUNCATED, FLAG_HOPPER, FLAG_OVERRIDE, FLAG_PATCHES_TRUNCATED = 1, 2, 4, 8
 POLLEN, RED, BLUE = 1, 2, 3
 
 _frame = 0
@@ -172,7 +195,7 @@ def _colour_masks(hsv, ring):
 
 
 def _blobs(masks, min_area):
-    """Ball-like blobs in each colour mask: (x, y, type, bbox) in mask pixels.
+    """Every blob in each colour mask: (x, y, type, bbox, area, contour), in mask pixels.
 
     One pass per colour, so a ball touching tape or a ball of another colour stays separate.
     findContours finds them (about 8x faster than connected components on these sparse masks);
@@ -192,18 +215,32 @@ def _blobs(masks, min_area):
             own &= mask[y:y + h, x:x + w]
             m = cv2.moments(own, binaryImage=True)
             area = m["m00"]
-            if area < min_area or area > MAX_BALL_AREA_PX:
+            if area < min_area:
                 continue
-            # A ball's image is a disc, squashed into an ellipse towards the rim; either fills
-            # about 0.6-0.8 of its box. Tape lines and robot edges fill much less.
-            if area >= FILL_CHECK_MIN_AREA_PX and area < MIN_BOX_FILL * w * h:
-                continue
-            found.append((x + m["m10"] / area, y + m["m01"] / area, typ, (x, y, w, h)))
+            found.append((x + m["m10"] / area, y + m["m01"] / area, typ, (x, y, w, h), area, c))
     return found
 
 
+def _ball_shaped(area, bbox):
+    """A ball's image is a disc, squashed into an ellipse towards the rim; either fills about
+    0.6-0.8 of its box. Tape lines and robot edges fill much less."""
+    _, _, w, h = bbox
+    if area > MAX_BALL_AREA_PX:
+        return False
+    return area < FILL_CHECK_MIN_AREA_PX or area >= MIN_BOX_FILL * w * h
+
+
+def _angular_width_deg(contour, cx, cy, centre_deg):
+    """How wide a blob looks from the mirror's centre, degrees."""
+    pts = contour[:, 0, :].astype(np.float64)
+    ang = np.degrees(np.arctan2(-(pts[:, 1] - cy), pts[:, 0] - cx))
+    rel = (ang - centre_deg + 180.0) % 360.0 - 180.0
+    return float(rel.max() - rel.min())
+
+
 def _scan(obstacle, g):
-    """Per sector, the radius of the nearest obstacle run, or None if clear; -1 if masked."""
+    """Per sector, the radius of the nearest obstacle run, or None if clear; -1 if masked.
+    Also each ray's own first obstacle radius (inf if clear), for the on-the-floor test."""
     samples = obstacle.reshape(-1)[g["ray_flat"]]          # rays x radii, bool
     run = samples[:, : samples.shape[1] - OBSTACLE_RUN_PX + 1].copy()
     for k in range(1, OBSTACLE_RUN_PX):
@@ -219,7 +256,8 @@ def _scan(obstacle, g):
             continue
         hits = [g["radii"][first[r]] for r in live if first[r] >= 0]
         out.append(min(hits) if hits else None)
-    return out
+    ray_hit = np.where(first >= 0, g["radii"][np.maximum(first, 0)], np.inf)
+    return out, ray_hit
 
 
 def _scan_byte(r, r_in, r_out):
@@ -230,19 +268,26 @@ def _scan_byte(r, r_in, r_out):
     return 1 + int(round((r - r_in) / float(r_out - r_in) * 253))
 
 
-def pack(frame, flags, balls_seen, hopper, r_in, r_out, balls, scan_bytes):
-    """The 32-slot llpython array. balls: (angle_deg, radius_px, type), nearest first."""
+def pack(frame, flags, balls_seen, hopper, r_in, r_out, balls, scan_bytes,
+         patches_seen=0, patches=()):
+    """The 32-slot llpython array. balls: (angle_deg, radius_px, type), nearest first;
+    patches: (angle_deg, width_deg, radius_px, type RED or BLUE), nearest first."""
     out = [0] * OUT_SLOTS
     out[0] = MAGIC << 16 | VERSION << 8 | (flags & 0xFF)
     out[1] = CHECK_WORD
     out[2] = frame & 0xFFFFFF
     hp, hr, hb = (min(15, n) for n in hopper)
-    out[3] = min(255, balls_seen) << 16 | hp << 12 | hr << 8 | hb << 4
+    out[3] = min(255, balls_seen) << 16 | hp << 12 | hr << 8 | hb << 4 | min(15, patches_seen)
     out[4] = (int(r_in) & 0xFFF) << 12 | (int(r_out) & 0xFFF)
     for i, (ang, rad, typ) in enumerate(balls[:MAX_BALLS]):
         a = int(round(ang / 360.0 * 1024)) % 1024
         q = min(0xFFF, int(round(rad * 4)))
         out[BALL_SLOT0 + i] = a << 14 | q << 2 | (typ & 3)
+    for i, (ang, wid, rad, typ) in enumerate(patches[:MAX_PATCHES]):
+        a = int(round(ang / 360.0 * 1024)) % 1024
+        wq = max(1, min(63, int(round(wid * 2))))
+        rq = max(0, min(127, int(round((rad - r_in) / float(r_out - r_in) * 127))))
+        out[PATCH_SLOT0 + i] = a << 14 | wq << 8 | rq << 1 | (1 if typ == BLUE else 0)
     for s in range(0, SECTORS, 3):
         out[SCAN_SLOT0 + s // 3] = scan_bytes[s] << 16 | scan_bytes[s + 1] << 8 | scan_bytes[s + 2]
     return out
@@ -259,22 +304,33 @@ def runPipeline(image, llrobot):
     ring = g["ring"]
     masks = _colour_masks(hsv, ring)
 
-    # Balls, in full-image coordinates.
-    balls, boxes = [], []
-    for bx, by, typ, (x, y, w, h) in _blobs(masks, MIN_BALL_AREA_PX):
-        fx, fy = bx + x0, by + y0
-        balls.append((_image_angle_deg(fx - cx, fy - cy), math.hypot(fx - cx, fy - cy), typ))
-        boxes.append((x + x0, y + y0, w, h))
-    order = sorted(range(len(balls)), key=lambda i: balls[i][1])
-    balls = [balls[i] for i in order]
-    boxes = [boxes[i] for i in order]
-
-    # Free space: not floor and not a ball is an obstacle (balls lie on the floor).
+    # Free space: anything that is neither grey floor nor ball-coloured is an obstacle. Ball
+    # colours count as floor so a ball (or red/blue tape) never blocks its own ray.
     floor = (hsv[:, :, 1] <= FLOOR_MAX_S) & (hsv[:, :, 2] >= FLOOR_MIN_V)
     for _, m in masks:
         floor |= m > 0
-    scan = _scan(~floor, g)
+    scan, ray_hit = _scan(~floor, g)
     scan_bytes = [_scan_byte(r, r_in, r_out) for r in scan]
+
+    # Coloured blobs, in full-image coordinates. Nearer than the first obstacle on its ray: on
+    # the floor, so a ball if ball-shaped. Further out: on something, so a red/blue sign
+    # candidate, or held pollen (dropped).
+    balls, boxes, patches = [], [], []
+    for bx, by, typ, (x, y, w, h), area, c in _blobs(masks, min(MIN_BALL_AREA_PX, MIN_PATCH_AREA_PX)):
+        fx, fy = bx + x0, by + y0
+        ang, rad = _image_angle_deg(fx - cx, fy - cy), math.hypot(fx - cx, fy - cy)
+        on_floor = rad < ray_hit[int(ang // RAY_DEG) % len(ray_hit)]
+        if on_floor:
+            if area >= MIN_BALL_AREA_PX and _ball_shaped(area, (x, y, w, h)):
+                balls.append((ang, rad, typ))
+                boxes.append((x + x0, y + y0, w, h))
+        elif typ != POLLEN and area >= MIN_PATCH_AREA_PX:
+            wid = _angular_width_deg(c + np.array([[x0, y0]]), cx, cy, ang)
+            patches.append((ang, wid, rad, typ))
+    order = sorted(range(len(balls)), key=lambda i: balls[i][1])
+    balls = [balls[i] for i in order]
+    boxes = [boxes[i] for i in order]
+    patches.sort(key=lambda p: p[2])
 
     # Hopper.
     hopper = (0, 0, 0)
@@ -282,16 +338,19 @@ def runPipeline(image, llrobot):
         hx0, hy0, hx1, hy1 = HOPPER_ROI
         hh = cv2.cvtColor(image[hy0:hy1, hx0:hx1], cv2.COLOR_BGR2HSV)
         full = np.full(hh.shape[:2], 255, np.uint8)
-        types = [t for _, _, t, _ in _blobs(_colour_masks(hh, full), HOPPER_MIN_AREA_PX)]
+        types = [b[2] for b in _blobs(_colour_masks(hh, full), HOPPER_MIN_AREA_PX)
+                 if _ball_shaped(b[4], b[3])]
         hopper = (types.count(POLLEN), types.count(RED), types.count(BLUE))
 
     flags = (FLAG_TRUNCATED if len(balls) > MAX_BALLS else 0) \
         | (FLAG_HOPPER if HOPPER_ROI is not None else 0) \
-        | (FLAG_OVERRIDE if overridden else 0)
-    llpython = pack(_frame, flags, len(balls), hopper, r_in, r_out, balls, scan_bytes)
+        | (FLAG_OVERRIDE if overridden else 0) \
+        | (FLAG_PATCHES_TRUNCATED if len(patches) > MAX_PATCHES else 0)
+    llpython = pack(_frame, flags, len(balls), hopper, r_in, r_out, balls, scan_bytes,
+                    len(patches), patches)
 
     if DRAW:
-        _draw(image, cx, cy, r_in, r_out, boxes, balls, scan)
+        _draw(image, cx, cy, r_in, r_out, boxes, balls, scan, patches)
 
     # The Limelight's crosshair "target": the nearest ball's box, as a contour.
     if boxes:
@@ -302,7 +361,7 @@ def runPipeline(image, llrobot):
     return nearest, image, llpython
 
 
-def _draw(image, cx, cy, r_in, r_out, boxes, balls, scan):
+def _draw(image, cx, cy, r_in, r_out, boxes, balls, scan, patches):
     c = (int(round(cx)), int(round(cy)))
     cv2.circle(image, c, int(r_in), (255, 255, 255), 1)
     cv2.circle(image, c, int(r_out), (255, 255, 255), 1)
@@ -315,3 +374,6 @@ def _draw(image, cx, cy, r_in, r_out, boxes, balls, scan):
         a = math.radians((s + 0.5) * SECTOR_DEG)
         p = (int(cx + r * math.cos(a)), int(cy - r * math.sin(a)))
         cv2.circle(image, p, 4, (0, 255, 0), -1)
+    for ang, wid, rad, typ in patches:   # an arc across each sign candidate
+        cv2.ellipse(image, (int(round(cx)), int(round(cy))), (int(rad), int(rad)), 0,
+                    -(ang + wid / 2), -(ang - wid / 2), colour[typ], 3)
