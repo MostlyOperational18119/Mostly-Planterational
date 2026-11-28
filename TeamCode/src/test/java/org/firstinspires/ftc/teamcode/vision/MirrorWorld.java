@@ -14,21 +14,21 @@ import java.util.List;
  * {@link #JUMP_PX} that doesn't follow the trend) and encoded as {@code mirror_pipeline.py}
  * packs them (format version 3). Signs are added as patches by hand.
  */
-final class MirrorWorld {
+public final class MirrorWorld {
 
     static final int R_IN = 150, R_OUT = 470;
     static final double JUMP_PX = 4;
     /** 0.4 in per pixel, 10 in at the inner edge to 138 in at the rim; forward is image up. */
-    static final MirrorCalibration CAL = new MirrorCalibration(
+    public static final MirrorCalibration CAL = new MirrorCalibration(
             new double[][] {{R_IN, 10}, {R_OUT, 138}}, Math.PI / 2, false, 0, 0);
 
-    final List<double[]> robots = new ArrayList<>();      // {x, y, radius}
-    final List<double[]> boxes = new ArrayList<>();       // {x0, y0, x1, y1}
-    double[] walls;                                       // {minX, minY, maxX, maxY} or null
+    public final List<double[]> robots = new ArrayList<>();      // {x, y, radius}
+    public final List<double[]> boxes = new ArrayList<>();       // {x0, y0, x1, y1}
+    public double[] walls;                                       // {minX, minY, maxX, maxY} or null
     private final List<int[]> patches = new ArrayList<>(); // packed slot values
     private int frame;
 
-    MirrorWorld robot(double x, double y) {
+    public MirrorWorld robot(double x, double y) {
         robots.add(new double[] {x, y, 9});
         return this;
     }
@@ -50,6 +50,13 @@ final class MirrorWorld {
 
     /** What the camera would report with us at {@code us}. */
     MirrorFrame frame(Pose us) {
+        MirrorFrame f = MirrorFrame.decode(output(us));
+        if (f == null) throw new AssertionError("encoder produced an invalid frame");
+        return f;
+    }
+
+    /** The script's 32 numbers, as {@code LLResult.getPythonOutput()} would return them. */
+    public double[] output(Pose us) {
         int n = MirrorFrame.ROWS;
         double[] hit = new double[n];
         for (int i = 0; i < n; i++) {
@@ -80,9 +87,7 @@ final class MirrorWorld {
                     | q(hit[o[1]], 127) << 2 | 1;                         // "found by colour"
         }
         out[obj0 + 2 * MirrorFrame.MAX_OBSTACLES] = Math.min(15, objs.size()) << 20;
-        MirrorFrame f = MirrorFrame.decode(out);
-        if (f == null) throw new AssertionError("encoder produced an invalid frame");
-        return f;
+        return out;
     }
 
     private static int q(double r, int top) {

@@ -12,8 +12,9 @@ import org.firstinspires.ftc.robotcore.external.navigation.Position;
 import java.util.List;
 
 /**
- * The Limelight 3A behind {@link VisionSource}. The only class that touches
- * {@code Limelight3A} or {@code LLResult}.
+ * The Limelight 3A behind {@link VisionSource}. With {@link LimelightMirrorSource}, the only
+ * classes that touch {@code Limelight3A} or {@code LLResult}; we have one Limelight, so
+ * {@link #ROLE} picks which of the two gets it.
  *
  * <p>Per-cycle calls are exactly the two CLAUDE.md allows on the control thread:
  * {@code getLatestResult()} (a volatile read — the driver polls on its own thread) and
@@ -36,6 +37,21 @@ public final class LimelightSource implements VisionSource {
 
     /** The AprilTag pipeline on the camera: 36h11, full 3D, tag size 3.25 in (82.55 mm). */
     private static final int PIPELINE = 0;
+
+    /** What the one Limelight is for. */
+    public enum Role {
+        /** Facing the HIVE, AprilTag pipeline: {@code Vision} aims with it. */
+        APRILTAGS,
+        /** Looking up into the mirror dome, mirror pipeline: {@code Mirror} tracks robots. */
+        MIRROR
+    }
+
+    /**
+     * Which role the Limelight has on this robot. Read at init (set it in Panels before INIT,
+     * or here). Until the AprilTags move to a webcam the camera can do only one: with
+     * {@code MIRROR}, {@code Vision} is {@code OFFLINE} and aiming falls back to the turn stick.
+     */
+    public static Role ROLE = Role.APRILTAGS;
 
     /**
      * Maps the Limelight's robot-space y onto ours (Pedro's: + left). −1 assumes the Limelight's
@@ -68,6 +84,7 @@ public final class LimelightSource implements VisionSource {
      * still runs (losing vision costs accuracy, not the match — §7.5).
      */
     public static VisionSource fromHardwareMap(HardwareMap hardwareMap) {
+        if (ROLE != Role.APRILTAGS) return VisionSource.NONE;
         Limelight3A limelight = hardwareMap.tryGet(Limelight3A.class, NAME);
         if (limelight == null) return VisionSource.NONE;
         limelight.setPollRateHz(100);       // must precede start(); ignored once running
