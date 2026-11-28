@@ -33,6 +33,8 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     VisionSample — LLResult reduced to per-tag robot-frame positions
 │                     ClusterFit — cluster centre from 2–4 of its tags; CellSighting
 │                     FieldFrame — FTC field frame (m, centre) ↔ Pedro (in, corner)
+│                     MirrorFrame — decodes the mirror camera's packed Python output (balls,
+│                     free-space sectors, hopper) in image terms; not yet wired to a camera
 ├── field/            Cell.java — the four HIVE CELLS and their tag IDs (manual §9.9)
 │                     Alliance.java
 ├── util/             Subsystem.java (the periodic hook Ivy lacks)
@@ -81,12 +83,19 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
                       ShotCalibration.java — measures the flywheel, records SHOT_POINTS
                       DriveMotorTest.java — one drive motor at a time (disabled)
 
+limelight/            mirror_pipeline.py — Limelight 3A Python pipeline for the omnidirectional
+                      mirror camera (paste into the Limelight UI; this copy is the source of truth).
+                      Output: 32 packed 24-bit integers, because LLResult.getPythonOutput() keeps
+                      only 32 — the format is in its docstring and MirrorFrame; change both.
+                      test_mirror_pipeline.py — synthetic-image tests (numpy + opencv-python-headless
+                      in a venv; see its docstring); `golden` prints MirrorFrameTest's input
+
 TeamCode/src/test/java/org/firstinspires/ftc/teamcode/
 ├── sim/              SimRobot (real Robot + Follower over fakes), SimDrivetrain,
 │                     SimLocalizer, SimForesight, FakeMotor, FakeVisionSource
 ├── util/             tier 1: WriteGate, LoopTimer, Timeouts, Aim, AimController,
 │                     HeadingHistory, ShotMap, RangeController
-├── vision/           tier 1: FieldFrame, ClusterFit
+├── vision/           tier 1: FieldFrame, ClusterFit, MirrorFrame (against the script's golden output)
 ├── field/            tier 1: CellTest (tag IDs against the manual)
 ├── auto/             tier 1: AutoPathsTest (park route clears the HIVE, ends in the zone)
 │                     tier 2: BlueAutoMenuTest (every menu option builds and finishes)
