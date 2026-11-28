@@ -36,6 +36,13 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     MirrorFrame — decodes the mirror camera's packed Python output (floor
 │                     balls, free-space sectors, red/blue ROBOT SIGN candidates standing on
 │                     obstacles, hopper) in image terms; not yet wired to a camera
+│                     MirrorCalibration — mirror pixel radius → floor inches (measured table),
+│                     image angle → robot bearing (forward angle, mirror flip, camera offset)
+│                     FieldMap — walls + fixed structures (HIVES) as rectangles, pose's frame
+│                     RobotTracker — other robots from the free-space sectors, no signs needed:
+│                     split on range jumps, map vetoes structure, alpha-beta tracks (separate
+│                     range/cross gains), closing speed + time to contact; signs vote alliance.
+│                     Not yet wired to a camera or pose history
 ├── field/            Cell.java — the four HIVE CELLS and their tag IDs (manual §9.9)
 │                     Alliance.java
 ├── util/             Subsystem.java (the periodic hook Ivy lacks)
@@ -99,7 +106,9 @@ TeamCode/src/test/java/org/firstinspires/ftc/teamcode/
 │                     SimLocalizer, SimForesight, FakeMotor, FakeVisionSource
 ├── util/             tier 1: WriteGate, LoopTimer, Timeouts, Aim, AimController,
 │                     HeadingHistory, ShotMap, RangeController
-├── vision/           tier 1: FieldFrame, ClusterFit, MirrorFrame (against the script's golden output)
+├── vision/           tier 1: FieldFrame, ClusterFit, MirrorFrame (against the script's golden output),
+│                     MirrorCalibration, RobotTracker (on MirrorWorld: rays cast against simulated
+│                     robots, walls and structures, encoded as the script would)
 ├── field/            tier 1: CellTest (tag IDs against the manual)
 ├── auto/             tier 1: AutoPathsTest (park route clears the HIVE, ends in the zone)
 │                     tier 2: BlueAutoMenuTest (every menu option builds and finishes)
