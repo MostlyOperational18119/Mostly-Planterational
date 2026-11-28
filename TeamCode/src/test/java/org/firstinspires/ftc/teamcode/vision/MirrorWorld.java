@@ -8,14 +8,16 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * A simulated field as the mirror camera's script would report it: each sector's ray is cast
- * from the dome against round robots, rectangular structures and the field walls, and the first
- * hit becomes that sector's obstacle radius, encoded exactly as {@code mirror_pipeline.py}
- * packs it (format version 2). Signs are added as patches by hand.
+ * A simulated field as the mirror camera's script would report it: a ray for each of its 720
+ * directions is cast from the dome against round robots, rectangular structures and the field
+ * walls; the hits are split into obstacles by the script's rules (a jump of more than
+ * {@link #JUMP_PX} that doesn't follow the trend) and encoded as {@code mirror_pipeline.py}
+ * packs them (format version 3). Signs are added as patches by hand.
  */
 final class MirrorWorld {
 
     static final int R_IN = 150, R_OUT = 470;
+    static final double JUMP_PX = 4;
     /** 0.4 in per pixel, 10 in at the inner edge to 138 in at the rim; forward is image up. */
     static final MirrorCalibration CAL = new MirrorCalibration(
             new double[][] {{R_IN, 10}, {R_OUT, 138}}, Math.PI / 2, false, 0, 0);
@@ -48,29 +50,76 @@ final class MirrorWorld {
 
     /** What the camera would report with us at {@code us}. */
     MirrorFrame frame(Pose us) {
+        int n = MirrorFrame.ROWS;
+        double[] hit = new double[n];
+        for (int i = 0; i < n; i++) {
+            double b = us.heading() + CAL.bearing((i + 0.5) * MirrorFrame.ROW_RAD);
+            double r = CAL.radiusFor(cast(us.x(), us.y(), Math.cos(b), Math.sin(b)));
+            hit[i] = Double.isNaN(r) ? Double.POSITIVE_INFINITY : r;      // beyond the rim: clear
+        }
+        List<int[]> objs = objects(hit);                // {start, end, nearRow}
+        objs.sort((a, c) -> Double.compare(hit[a[2]], hit[c[2]]));
+
         double[] out = new double[MirrorFrame.SLOTS];
-        out[0] = MirrorFrame.MAGIC << 16 | MirrorFrame.VERSION << 8;
+        out[0] = MirrorFrame.MAGIC << 16 | MirrorFrame.VERSION << 8
+                | (objs.size() > MirrorFrame.MAX_OBSTACLES ? 16 : 0);
         out[1] = MirrorFrame.CHECK_WORD;
         out[2] = ++frame;
         out[3] = Math.min(15, patches.size());
         out[4] = R_IN << 12 | R_OUT;
+        int patch0 = 5 + MirrorFrame.MAX_BALLS, obj0 = patch0 + MirrorFrame.MAX_PATCHES;
         for (int i = 0; i < Math.min(MirrorFrame.MAX_PATCHES, patches.size()); i++) {
-            out[5 + MirrorFrame.MAX_BALLS + i] = patches.get(i)[0];
+            out[patch0 + i] = patches.get(i)[0];
         }
-        int[] bytes = new int[MirrorFrame.SECTORS];
-        for (int s = 0; s < MirrorFrame.SECTORS; s++) {
-            double b = us.heading() + CAL.bearing(MirrorFrame.sectorAngle(s));
-            double d = cast(us.x(), us.y(), Math.cos(b), Math.sin(b));
-            double r = CAL.radiusFor(d);
-            bytes[s] = Double.isNaN(r) ? 255 : 1 + (int) Math.round((r - R_IN) / (R_OUT - R_IN) * 253);
+        for (int k = 0; k < Math.min(MirrorFrame.MAX_OBSTACLES, objs.size()); k++) {
+            int[] o = objs.get(k);
+            int span = Math.floorMod(o[1] - o[0], n);
+            int nearAt = span == 0 ? 0 : (int) Math.round(Math.floorMod(o[2] - o[0], n) / (double) span * 15);
+            out[obj0 + 2 * k] = o[0] << 14 | o[1] << 4 | nearAt;
+            out[obj0 + 2 * k + 1] = q(hit[o[2]], 255) << 16 | q(hit[o[0]], 127) << 9
+                    | q(hit[o[1]], 127) << 2 | 1;                         // "found by colour"
         }
-        int slot0 = 5 + MirrorFrame.MAX_BALLS + MirrorFrame.MAX_PATCHES;
-        for (int s = 0; s < MirrorFrame.SECTORS; s += 3) {
-            out[slot0 + s / 3] = bytes[s] << 16 | bytes[s + 1] << 8 | bytes[s + 2];
-        }
+        out[obj0 + 2 * MirrorFrame.MAX_OBSTACLES] = Math.min(15, objs.size()) << 20;
         MirrorFrame f = MirrorFrame.decode(out);
         if (f == null) throw new AssertionError("encoder produced an invalid frame");
         return f;
+    }
+
+    private static int q(double r, int top) {
+        return (int) Math.max(0, Math.min(top, Math.round((r - R_IN) / (R_OUT - R_IN) * top)));
+    }
+
+    /** The script's split: neighbouring rows join if the radius barely changes or follows its trend. */
+    private static List<int[]> objects(double[] hit) {
+        int n = hit.length;
+        boolean[] ok = new boolean[n], link = new boolean[n];
+        for (int i = 0; i < n; i++) ok[i] = !Double.isInfinite(hit[i]);
+        for (int i = 0; i < n; i++) {
+            int nx = (i + 1) % n, nx2 = (i + 2) % n, pv = (i + n - 1) % n;
+            if (!ok[i] || !ok[nx]) continue;
+            double step = hit[nx] - hit[i];
+            boolean smooth = (ok[pv] && Math.abs(step - (hit[i] - hit[pv])) <= JUMP_PX)
+                    || (ok[nx2] && Math.abs(step - (hit[nx2] - hit[nx])) <= JUMP_PX);
+            link[i] = Math.abs(step) <= JUMP_PX || smooth;
+        }
+        List<int[]> out = new ArrayList<>();
+        int start = 0;
+        for (int i = 0; i < n; i++) if (!link[i]) start = (i + 1) % n;
+        int[] cur = null;
+        for (int k = 0; k < n; k++) {
+            int i = (start + k) % n;
+            if (ok[i]) {
+                if (cur == null) cur = new int[] {i, i, i};
+                cur[1] = i;
+                if (hit[i] < hit[cur[2]]) cur[2] = i;
+            }
+            if (cur != null && !link[i]) {
+                out.add(cur);
+                cur = null;
+            }
+        }
+        if (cur != null) out.add(cur);
+        return out;
     }
 
     /** Distance along a ray to the first thing it hits, or infinity. */

@@ -22,10 +22,8 @@ public class MirrorFrameTest {
      * pollen (85.5°, r 455). Regenerate it if the wire format changes.
      */
     private static final double[] GOLDEN = {
-            11600384, 10863591, 42, 262145, 614870, 9326502, 1397445, 4297734, 13982279, 0, 0, 0,
-            0, 4297931, 0, 0, 0, 16777215, 16777215, 16777215, 16752028, 10420223, 16777215,
-            16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215,
-            16777215,
+            11600640, 10863591, 42, 262145, 614870, 9326502, 1397445, 4297734, 13982279, 0, 0, 0,
+            0, 4297931, 0, 0, 0, 2722968, 10264383, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1048576,
     };
 
     private static double deg(double rad) {
@@ -71,8 +69,8 @@ public class MirrorFrameTest {
         assertEquals(92, deg(p.imageAngle), 1);
         assertEquals(10, deg(p.angularWidth), 1);
         assertEquals(405, p.radiusPx, 6);
-        // It stands on the robot: further out than the robot's edge in its sector.
-        assertTrue(p.radiusPx > f.sectorRadiusPx((int) (p.imageAngle / MirrorFrame.SECTOR_RAD)));
+        // It stands on the robot: further out than where the robot meets the floor.
+        assertTrue(p.radiusPx > f.obstacleAt(p.imageAngle).nearRadiusPx);
     }
 
     @Test
@@ -86,33 +84,71 @@ public class MirrorFrameTest {
     }
 
     @Test
-    public void freeSpaceShowsTheBlockAndNothingElse() {
+    public void theOtherRobotIsOneObstacleWithItsEdgesToADegree() {
         MirrorFrame f = MirrorFrame.decode(GOLDEN);
-        for (int s = 0; s < MirrorFrame.SECTORS; s++) {
-            double r = f.sectorRadiusPx(s);
-            if (s >= 10 && s <= 12) assertEquals("sector " + s, 348, r, 3);
-            else assertEquals("sector " + s, Double.POSITIVE_INFINITY, r, 0);
-        }
-        assertEquals(92, deg(MirrorFrame.sectorAngle(11)), 1e-9);
+        assertEquals(1, f.obstaclesSeen);
+        assertFalse(f.obstaclesTruncated);
+        assertEquals(1, f.obstacles.size());
+        MirrorFrame.Obstacle o = f.obstacles.get(0);
+        // Each edge to within a degree (rows are 0.5°, plus pixel rounding at the corners).
+        assertEquals(84, deg(o.startAngle), 1);
+        assertEquals(16, deg(o.span), 2);
+        // Its inner edge is a chord: 350 px at the corners, 350 cos 8° = 346.6 in the middle.
+        assertEquals(346.6, o.nearRadiusPx, 2);
+        assertEquals(92, deg(o.nearAngle), 1.5);
+        assertEquals(350, o.startRadiusPx, 3);
+        assertEquals(350, o.endRadiusPx, 3);
+        assertTrue(o.byColour);
+        // Everywhere else is clear.
+        assertTrue(o.covers(Math.toRadians(92)));
+        assertNull(f.obstacleAt(Math.toRadians(30)));
+        assertNull(f.obstacleAt(Math.toRadians(200)));
     }
 
     @Test
-    public void scanBytesDecodeToTheirRadii() {
+    public void obstacleFieldsDecode() {
         double[] out = GOLDEN.clone();
-        // Sector 0 masked (0), sector 1 at the inner edge (1), sector 2 just inside the rim (254).
-        out[17] = 0 << 16 | 1 << 8 | 254;
-        MirrorFrame f = MirrorFrame.decode(out);
-        assertTrue(Double.isNaN(f.sectorRadiusPx(0)));
-        assertEquals(150, f.sectorRadiusPx(1), 1e-9);
-        assertEquals(470, f.sectorRadiusPx(2), 1e-9);
+        // Rows 710 to 9 (across zero: 20 rows, 10°), nearest 15/15 of the way (row 9), radii at
+        // the inner edge, the rim and halfway; found by edges only.
+        out[17] = 710 << 14 | 9 << 4 | 15;
+        out[18] = 0 << 16 | 127 << 9 | 64 << 2 | 2;
+        MirrorFrame.Obstacle o = MirrorFrame.decode(out).obstacles.get(0);
+        assertEquals(355, deg(o.startAngle), 1e-9);
+        assertEquals(10, deg(o.span), 1e-9);
+        assertEquals(4.75, deg(o.nearAngle), 1e-9);
+        assertEquals(355.25, deg(o.firstRowAngle()), 1e-9);
+        assertEquals(4.75, deg(o.lastRowAngle()), 1e-9);
+        assertEquals(150, o.nearRadiusPx, 1e-9);
+        assertEquals(470, o.startRadiusPx, 1e-9);
+        assertEquals(150 + 64 / 127.0 * 320, o.endRadiusPx, 1e-9);
+        assertFalse(o.byColour);
+        assertTrue(o.byEdge);
+        assertTrue(o.covers(0));
+        assertFalse(o.covers(Math.toRadians(5.01)));
+    }
+
+    @Test
+    public void anObstacleAllTheWayRound() {
+        double[] out = GOLDEN.clone();
+        out[17] = 100 << 14 | 99 << 4;
+        out[18] = 200 << 16 | 1;
+        MirrorFrame.Obstacle o = MirrorFrame.decode(out).obstacles.get(0);
+        assertEquals(360, deg(o.span), 1e-9);
+        assertTrue(o.covers(0) && o.covers(Math.PI) && o.covers(Math.toRadians(49.9)));
     }
 
     @Test
     public void flagsAndHopperCounts() {
         double[] out = GOLDEN.clone();
-        out[0] = 0xB1 << 16 | 2 << 8 | 15;
+        out[0] = 0xB1 << 16 | 3 << 8 | 63;
         out[3] = 20 << 16 | 2 << 12 | 1 << 8 | 3 << 4 | 6;
+        out[31] = 9 << 20 | 530 << 10 | 550;
         MirrorFrame f = MirrorFrame.decode(out);
+        assertTrue(f.obstaclesTruncated);
+        assertEquals(9, f.obstaclesSeen);
+        assertTrue(f.hasMask);
+        assertEquals(265, deg(f.maskStartAngle), 1e-9);
+        assertEquals(275, deg(f.maskEndAngle), 1e-9);
         assertTrue(f.truncated);
         assertTrue(f.patchesTruncated);
         assertEquals(6, f.patchesSeen);
@@ -141,7 +177,7 @@ public class MirrorFrameTest {
     @Test
     public void wrongVersionOrNonIntegerSlotsAreRejected() {
         double[] out = GOLDEN.clone();
-        out[0] = 0xB1 << 16 | 1 << 8;     // version 1: the old layout
+        out[0] = 0xB1 << 16 | 2 << 8;     // version 2: the old layout
         assertNull(MirrorFrame.decode(out));
         out = GOLDEN.clone();
         out[7] += 0.5;

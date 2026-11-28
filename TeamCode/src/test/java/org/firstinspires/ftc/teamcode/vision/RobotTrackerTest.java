@@ -73,16 +73,19 @@ public class RobotTrackerTest {
         world.walls = new double[] {0, 0, 144, 144};
         steps(new Pose(30, 72, 0), 5);
         assertTrue(tracker.tracks().isEmpty());
-        // The same walls with no map behind them would be taken for robots.
+        // Without a map, too: a wall seen from inside the field is far wider than a robot.
         tracker = new RobotTracker(MirrorWorld.CAL, FieldMap.NONE);
         steps(new Pose(30, 72, 0), 5);
-        assertFalse(tracker.tracks().isEmpty());
+        assertTrue(tracker.tracks().isEmpty());
     }
 
     @Test
     public void aStructureOnTheMapIsNotARobotButOneInFrontOfItIs() {
         world.walls = new double[] {0, 0, 144, 144};
         world.boxes.add(new double[] {90, 60, 115, 85});  // a HIVE-sized block ahead
+        // Without the map, its 25 in face is robot-sized, and would be tracked.
+        steps(new Pose(40, 72, 0), 3);
+        assertEquals(1, tracker.confirmed().size());
         tracker = new RobotTracker(MirrorWorld.CAL, FIELD.withStructure(90, 60, 115, 85));
         steps(new Pose(40, 72, 0), 4);
         assertTrue(tracker.tracks().isEmpty());
@@ -99,6 +102,17 @@ public class RobotTrackerTest {
         world.robot(100, 72).robot(130, 95);
         steps(new Pose(72, 72, 0), 3);
         assertEquals(2, tracker.confirmed().size());
+    }
+
+    @Test
+    public void aRobotSeenOnlyByItsCornersIsOneTrack() {
+        // A floor-coloured robot: the camera finds only its vertical corners, as separate
+        // obstacles with clear floor between them. They are close across and at one distance.
+        for (double y = 63; y <= 81; y += 9) world.robots.add(new double[] {101, y, 1});
+        steps(new Pose(72, 72, 0), 3);
+        Track t = only();
+        assertEquals(110, t.x(), 3);                       // face at 100, centre 9 in behind
+        assertEquals(72, t.y(), 2);
     }
 
     @Test
@@ -124,10 +138,10 @@ public class RobotTrackerTest {
         // Range (along the line of sight) is measured to about half an inch: speed is close.
         assertEquals(-40, t.vx(), 5);
         assertEquals(40, t.closingSpeed(now, us.x(), us.y(), 0, 0), 5);
-        // Sideways only to a sector (8°): the centre wanders a few inches as sectors join the
-        // outline, and each hop briefly shows as sideways speed (up to ~15 in/s). A known limit
-        // of format v2; sending obstacle edges at the script's 2° ray resolution would fix it.
-        assertEquals(72, t.y(), 5);
+        // Sideways to about a degree (format v3; v2's 8° sectors wandered ±4 in and showed
+        // sideways speed transients up to 15 in/s).
+        assertEquals(72, t.y(), 1);
+        assertEquals(0, t.vy(), 3);
         double gap = x - us.x() - 18;                      // centres 18 in apart is contact
         assertEquals(gap / 40, t.timeToContact(now, us.x(), us.y(), 0, 0, 18), 0.25);
     }

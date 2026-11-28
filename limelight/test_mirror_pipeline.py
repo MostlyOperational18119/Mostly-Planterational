@@ -66,21 +66,50 @@ def decode(out):
         if v:
             balls.append(((v >> 14) * 360.0 / 1024, ((v >> 2) & 0xFFF) / 4.0, v & 3))
     patches = []
-    for v in out[mp.PATCH_SLOT0:mp.SCAN_SLOT0]:
+    for v in out[mp.PATCH_SLOT0:mp.OBJECT_SLOT0]:
         if v:
             patches.append(((v >> 14) * 360.0 / 1024, ((v >> 8) & 63) / 2.0,
                             r_in + ((v >> 1) & 127) / 127.0 * (r_out - r_in),
                             mp.BLUE if v & 1 else mp.RED))
-    scan = []
-    for v in out[mp.SCAN_SLOT0:]:
-        for b in (v >> 16, (v >> 8) & 0xFF, v & 0xFF):
-            scan.append(None if b == 0 else math.inf if b == 255
-                        else r_in + (b - 1) / 253.0 * (r_out - r_in))
+    def rad(b, top=255):
+        return r_in + b / float(top) * (r_out - r_in)
+    objects = []
+    for i in range(mp.MAX_OBJECTS):
+        a, b = out[mp.OBJECT_SLOT0 + 2 * i], out[mp.OBJECT_SLOT0 + 2 * i + 1]
+        if a == 0 and b == 0:
+            continue
+        start, end = a >> 14, (a >> 4) & 0x3FF
+        span = (end - start) % mp.ROWS
+        near_row = start + round((a & 0xF) / 15.0 * span)
+        objects.append(dict(a0=start * mp.ROW_DEG, a1=(end + 1) * mp.ROW_DEG % 360,
+                            near_deg=(near_row + 0.5) * mp.ROW_DEG % 360,
+                            near=rad(b >> 16), at_start=rad((b >> 9) & 0x7F, 127),
+                            at_end=rad((b >> 2) & 0x7F, 127), found=b & 3))
+    meta = out[mp.META_SLOT]
     return dict(magic=hdr >> 16, version=(hdr >> 8) & 0xFF, flags=hdr & 0xFF, check=out[1],
                 frame=out[2], seen=out[3] >> 16, hopper=((out[3] >> 12) & 15, (out[3] >> 8) & 15,
                                                          (out[3] >> 4) & 15),
                 patches_seen=out[3] & 15, r_in=r_in, r_out=r_out, balls=balls,
-                patches=patches, scan=scan)
+                patches=patches, objects=objects, objects_seen=meta >> 20,
+                mask=((meta >> 10) & 0x3FF, meta & 0x3FF))
+
+
+def covers(o, ang):
+    """The obstacle's angular span (counter-clockwise from a0 to a1) includes ang, +-1 degree."""
+    span = (o["a1"] - o["a0"]) % 360 or 360
+    return (ang - o["a0"] + 1) % 360 <= span + 2
+
+
+def at_angle(d, ang):
+    """The obstacles covering a direction."""
+    return [o for o in d["objects"] if covers(o, ang)]
+
+
+def outside(d, *ranges):
+    """Obstacles that don't lie within any of the given (from, to) degree ranges."""
+    def inside(o, lo, hi):
+        return (o["a0"] - lo) % 360 <= (hi - lo) % 360 and (o["a1"] - lo) % 360 <= (hi - lo) % 360
+    return [o for o in d["objects"] if not any(inside(o, lo, hi) for lo, hi in ranges)]
 
 
 def run(img, llrobot=None):
@@ -154,20 +183,80 @@ class MirrorPipelineTest(unittest.TestCase):
         self.assertEqual(d["patches_seen"], 1)          # only the real sign
         self.assertTrue([b for b in d["balls"] if angle_diff(b[0], 256) < 2 and b[2] == mp.RED])
 
-    def test_free_space_sees_the_block_and_nothing_else(self):
-        scan = decode(run(scene()))["scan"]
-        # The block spans 84-100 degrees from r = 350: sectors 10 (80-88), 11 and 12 (96-104).
-        # Its inner edge is a straight chord, so mid-block it is nearer: 350 cos 8 = 346.6.
-        for s in (10, 11, 12):
-            self.assertAlmostEqual(scan[s], 348, delta=3, msg="sector %d" % s)
-        for s, r in enumerate(scan):
-            if s not in (10, 11, 12):
-                self.assertEqual(r, math.inf, "sector %d" % s)
+    def test_the_block_is_one_obstacle_with_its_edges_to_a_degree(self):
+        d = decode(run(scene()))
+        self.assertEqual(d["objects_seen"], 1)
+        (o,) = d["objects"]
+        # Edges to within a degree: rows are 0.5 degrees, plus pixel rounding at the corners.
+        self.assertLessEqual(angle_diff(o["a0"], 84), 1)
+        self.assertLessEqual(angle_diff(o["a1"], 100), 1)
+        # Its inner edge is a straight chord: 350 at the corners, 350 cos 8 = 346.6 mid-block.
+        self.assertAlmostEqual(o["near"], 346.6, delta=2)
+        self.assertAlmostEqual(o["at_start"], 350, delta=3)
+        self.assertAlmostEqual(o["at_end"], 350, delta=3)
+        self.assertLess(angle_diff(o["near_deg"], 92), 1.5)   # the chord's middle
+        self.assertTrue(o["found"] & mp.BY_COLOUR)
 
-    def test_balls_and_tape_do_not_block_free_space(self):
-        scan = decode(run(scene()))["scan"]
+    def test_balls_and_tape_do_not_block_their_directions(self):
+        d = decode(run(scene()))
         for ang in (30, 200, 300, 150):
-            self.assertEqual(scan[int(ang // mp.SECTOR_DEG)], math.inf)
+            self.assertEqual(at_angle(d, ang), [], "at %d degrees" % ang)
+
+    def test_an_obstacle_across_zero_degrees_is_one_obstacle(self):
+        img = scene()
+        cv2.fillPoly(img, [np.array([at(350, 300), at(10, 300), at(10, 400), at(350, 400)],
+                                    np.int32)], GREEN)
+        d = decode(run(img))
+        o = at_angle(d, 0)
+        self.assertEqual(len(o), 1)
+        self.assertLessEqual(angle_diff(o[0]["a0"], 350), 1)
+        self.assertLessEqual(angle_diff(o[0]["a1"], 10), 1)
+
+    def test_two_walls_at_a_corner_are_one_obstacle_each_with_its_nearest_point(self):
+        # Seen from inside, two straight walls meeting at a corner. Near the rim an oblique
+        # wall's radius moves several pixels per row; it must stay one obstacle, not break
+        # into one-row pieces. The corner is a break in slope, so each wall is its own
+        # obstacle, and each one's nearest point is where it is square on to us.
+        img = np.zeros((H, W, 3), np.uint8)
+        cv2.circle(img, (int(CX), int(CY)), mp.R_OUTER + 5, GREY, -1)
+        cx, cy = int(CX), int(CY)
+        cv2.rectangle(img, (cx + 260, cy - 470), (cx + 470, cy + 470), GREEN, -1)   # x >= 260
+        cv2.rectangle(img, (cx - 470, cy - 470), (cx + 470, cy - 330), GREEN, -1)   # y <= -330
+        d = decode(run(img))
+        self.assertEqual(d["objects_seen"], 2)
+        x_wall, y_wall = d["objects"]                         # nearest first
+        self.assertAlmostEqual(x_wall["near"], 260, delta=3)
+        self.assertLess(angle_diff(x_wall["near_deg"], 0), 7)  # 15ths of its ~108° span
+        self.assertLess(angle_diff(x_wall["a0"], 360 - 56.4), 1.5)   # where it leaves the rim
+        self.assertAlmostEqual(y_wall["near"], 330, delta=3)
+        self.assertLess(angle_diff(y_wall["near_deg"], 90), 7)
+        self.assertLess(angle_diff(y_wall["a1"], 135.4), 1.5)
+        self.assertLess(angle_diff(x_wall["a1"], y_wall["a0"]), 1.5)   # they meet at the corner
+
+    def test_a_robot_partly_behind_another_is_split_from_it(self):
+        img = scene()
+        cv2.fillPoly(img, [np.array([at(260, 250), at(275, 250), at(275, 300), at(260, 300)],
+                                    np.int32)], GREEN)
+        cv2.fillPoly(img, [np.array([at(270, 380), at(290, 380), at(290, 440), at(270, 440)],
+                                    np.int32)], GREEN)
+        d = decode(run(img))
+        near = sorted(o["near"] for o in d["objects"] if not covers(o, 92))
+        self.assertEqual(len(near), 2)
+        self.assertAlmostEqual(near[0], 249, delta=4)
+        self.assertAlmostEqual(near[1], 374, delta=3)     # a chord: 380 cos 10 mid-face
+
+    def test_more_than_seven_obstacles_sends_the_nearest_and_flags_it(self):
+        img = scene()
+        for i in range(9):
+            a = 120 + i * 25
+            cv2.fillPoly(img, [np.array([at(a, 200 + 20 * i), at(a + 6, 200 + 20 * i),
+                                         at(a + 6, 470), at(a, 470)], np.int32)], GREEN)
+        d = decode(run(img))
+        self.assertEqual(d["objects_seen"], 10)            # the nine plus the block
+        self.assertTrue(d["flags"] & mp.FLAG_OBJECTS_TRUNCATED)
+        near = [o["near"] for o in d["objects"]]
+        self.assertEqual(len(near), mp.MAX_OBJECTS)
+        self.assertEqual(near, sorted(near))
 
     # ------------------------------------------------------------ vertical edges
 
@@ -188,22 +277,23 @@ class MirrorPipelineTest(unittest.TestCase):
     def test_a_floor_coloured_robot_is_invisible_by_colour_alone(self):
         mp.EDGE_DETECT = False
         try:
-            scan = decode(run(self.grey_robot(scene())))["scan"]
+            d = decode(run(self.grey_robot(scene())))
         finally:
             mp.EDGE_DETECT = True
-        for sec in (25, 26, 27):
-            self.assertEqual(scan[sec], math.inf, "sector %d" % sec)
+        for ang in (200, 210, 220):
+            self.assertEqual(at_angle(d, ang), [], "at %d degrees" % ang)
 
     def test_its_vertical_edges_find_it_from_where_it_meets_the_floor(self):
-        scan = decode(run(self.grey_robot(scene())))["scan"]
-        # 200-220 degrees: sectors 25 (200-208), 26, 27 (216-224). Its base chord is nearest
-        # mid-face: 300 cos 5 = 299.
-        for sec in (25, 26, 27):
-            self.assertAlmostEqual(scan[sec], 300, delta=6, msg="sector %d" % sec)
-        # Nothing else in view grew an obstacle (24 and 28 may catch a corner edge's drift).
-        for sec, r in enumerate(scan):
-            if sec not in (10, 11, 12, 24, 25, 26, 27, 28):
-                self.assertEqual(r, math.inf, "sector %d" % sec)
+        d = decode(run(self.grey_robot(scene())))
+        # Its three corners, at 200, 210 and 220 degrees, each start at r = 300. Between them
+        # its faces are plain, with no vertical edges, so each corner is its own obstacle; the
+        # Control Hub joins them (they are close together in inches, at one distance).
+        for ang in (200, 210, 220):
+            o = at_angle(d, ang)
+            self.assertEqual(len(o), 1, "at %d degrees" % ang)
+            self.assertAlmostEqual(o[0]["near"], 300, delta=4)
+            self.assertTrue(o[0]["found"] & mp.BY_EDGE)
+        self.assertEqual(outside(d, (83, 101), (198, 222)), [])
 
     def test_a_sign_on_a_grey_robot_is_a_sign_not_a_ball(self):
         d = decode(run(self.grey_robot(scene(), sign=True)))
@@ -218,12 +308,12 @@ class MirrorPipelineTest(unittest.TestCase):
         # found late, up to 100 px further out. Focus the dome.)
         img = cv2.GaussianBlur(self.grey_robot(scene()).astype(np.float32), (0, 0), 1.5)
         img += np.random.default_rng(1).normal(0, 8, img.shape)
-        scan = decode(run(np.clip(img, 0, 255).astype(np.uint8)))["scan"]
-        for sec in (25, 26, 27):
-            self.assertAlmostEqual(scan[sec], 305, delta=20, msg="sector %d" % sec)
-        for sec, r in enumerate(scan):
-            if sec not in (10, 11, 12, 24, 25, 26, 27, 28):
-                self.assertEqual(r, math.inf, "sector %d" % sec)
+        d = decode(run(np.clip(img, 0, 255).astype(np.uint8)))
+        for ang in (200, 210, 220):
+            o = at_angle(d, ang)
+            self.assertTrue(o, "at %d degrees" % ang)
+            self.assertAlmostEqual(min(x["near"] for x in o), 305, delta=20)
+        self.assertEqual(outside(d, (82, 102), (197, 223)), [])
 
     def test_balls_beside_a_grey_robot_stay_balls(self):
         img = self.grey_robot(scene())
@@ -239,25 +329,27 @@ class MirrorPipelineTest(unittest.TestCase):
             cv2.line(img, (x, 0), (x, H), (120, 120, 120), 1)
             cv2.line(img, (0, y), (W, y), (120, 120, 120), 1)
         cv2.line(img, at(330, 160), at(330, 470), (120, 120, 120), 1)   # one exactly radial
-        scan = decode(run(img))["scan"]
-        for sec, r in enumerate(scan):
-            if sec not in (10, 11, 12):
-                self.assertEqual(r, math.inf, "sector %d" % sec)
+        self.assertEqual(outside(decode(run(img)), (83, 101)), [])
 
     def test_known_limit_white_tape_exactly_along_a_ray_reads_as_an_edge(self):
         # Bright tape lying exactly along a ray looks like a vertical edge. The Control Hub has
         # to veto it with the field map and the pose. This test pins the behaviour.
         img = scene()
         cv2.line(img, at(330, 200), at(330, 470), (245, 245, 245), 3)
-        scan = decode(run(img))["scan"]
-        self.assertAlmostEqual(scan[41], 200, delta=6)   # 328-336 degrees
+        o = at_angle(decode(run(img)), 330)
+        self.assertEqual(len(o), 1)
+        self.assertAlmostEqual(o[0]["near"], 200, delta=6)
 
-    def test_masked_sector_hides_balls_and_reads_no_data(self):
-        mp.MASK_SECTORS = [(24.0, 40.0)]       # covers sectors 3 (24-32) and 4 (32-40) fully
-        d = decode(run(scene()))
+    def test_a_masked_range_hides_balls_and_obstacles_and_is_sent(self):
+        mp.MASK_SECTORS = [(24.0, 40.0)]
+        img = scene()
+        cv2.fillPoly(img, [np.array([at(26, 250), at(38, 250), at(38, 300), at(26, 300)],
+                                    np.int32)], GREEN)
+        d = decode(run(img))
         self.assertNotIn(mp.POLLEN, [t for _, _, t in d["balls"]])
-        self.assertIsNone(d["scan"][3])
-        self.assertIsNone(d["scan"][4])
+        self.assertEqual(at_angle(d, 32), [])
+        self.assertTrue(d["flags"] & mp.FLAG_MASK)
+        self.assertEqual(d["mask"], (48, 80))
 
     def test_more_than_twelve_balls_sends_the_nearest_and_flags_it(self):
         img = scene()
@@ -293,7 +385,8 @@ class MirrorPipelineTest(unittest.TestCase):
         cv2.circle(img, (int(CX), int(CY)), mp.R_OUTER + 5, GREY, -1)
         d = decode(run(img))
         self.assertEqual(d["balls"], [])
-        self.assertTrue(all(r == math.inf for r in d["scan"]))
+        self.assertEqual(d["objects"], [])
+        self.assertEqual(d["objects_seen"], 0)
 
     def test_runs_at_640x480_too(self):
         img = cv2.resize(scene(), (640, 480))
