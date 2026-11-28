@@ -1,5 +1,7 @@
 package org.firstinspires.ftc.teamcode.vision;
 
+import org.firstinspires.ftc.teamcode.field.Alliance;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -14,20 +16,30 @@ import java.util.List;
  * from image +x) and a radius in pixels from the mirror's centre. Turning that into robot-frame
  * inches (the mirror calibration and the camera's orientation on the robot) is the next layer's
  * job, so this class has no tunable numbers and no SDK imports.
+ *
+ * <p>Other robots arrive in two parts. The free-space sectors show where something stands (a
+ * robot, a wall, the HIVE). The {@link #patches} are red or blue blobs standing on such an
+ * obstacle rather than lying on the floor: candidates for the ROBOT SIGNS every robot must carry
+ * (R401/R402: a solid red or blue rectangle at least 6.5 × 2.5 in, on two surfaces ≥ 90° apart).
+ * Grouping sectors into robots, discarding the field structure, and telling a sign (6.5 in wide)
+ * from a nectar ball held on a robot (3.6 in) at that robot's distance is the next layer's job.
  */
 public final class MirrorFrame {
 
     public static final int SLOTS = 32;
     public static final int MAGIC = 0xB1;
-    public static final int VERSION = 1;
+    public static final int VERSION = 2;
     public static final int CHECK_WORD = 0xA5C3E7;
-    public static final int MAX_BALLS = 12;
+    public static final int MAX_BALLS = 8;
+    public static final int MAX_PATCHES = 4;
     public static final int SECTORS = 45;
     public static final double SECTOR_RAD = 2 * Math.PI / SECTORS;
 
     private static final int BALL_SLOT0 = 5;
-    private static final int SCAN_SLOT0 = BALL_SLOT0 + MAX_BALLS;
-    private static final int FLAG_TRUNCATED = 1, FLAG_HOPPER = 2, FLAG_OVERRIDE = 4;
+    private static final int PATCH_SLOT0 = BALL_SLOT0 + MAX_BALLS;
+    private static final int SCAN_SLOT0 = PATCH_SLOT0 + MAX_PATCHES;
+    private static final int FLAG_TRUNCATED = 1, FLAG_HOPPER = 2, FLAG_OVERRIDE = 4,
+            FLAG_PATCHES_TRUNCATED = 8;
 
     public enum BallType { POLLEN, RED_NECTAR, BLUE_NECTAR }
 
@@ -46,13 +58,36 @@ public final class MirrorFrame {
         }
     }
 
+    /** A red or blue patch standing on an obstacle: probably a ROBOT SIGN, maybe a held ball. */
+    public static final class Patch {
+        public final Alliance colour;
+        /** Of its centre, counter-clockwise from image +x, [0, 2π). */
+        public final double imageAngle;
+        /** How wide it looks from the mirror's centre, radians (half-degree resolution, ≤ 31.5°). */
+        public final double angularWidth;
+        /** Of its centre, pixels from the mirror's centre (about 1/127 of the ring's width). */
+        public final double radiusPx;
+
+        Patch(Alliance colour, double imageAngle, double angularWidth, double radiusPx) {
+            this.colour = colour;
+            this.imageAngle = imageAngle;
+            this.angularWidth = angularWidth;
+            this.radiusPx = radiusPx;
+        }
+    }
+
     /** The camera's frame counter (wraps at 2^24). A repeat of the last number is the same frame. */
     public final int frame;
     /** Balls the camera found; more than {@link #balls} holds if {@link #truncated}. */
     public final int ballsSeen;
-    /** The nearest balls (smallest radius) first, at most {@link #MAX_BALLS}. */
+    /** The nearest balls on the floor (smallest radius) first, at most {@link #MAX_BALLS}. */
     public final List<Ball> balls;
     public final boolean truncated;
+    /** Sign candidates the camera found; more than {@link #patches} holds if {@link #patchesTruncated}. */
+    public final int patchesSeen;
+    /** The nearest sign candidates first, at most {@link #MAX_PATCHES}. */
+    public final List<Patch> patches;
+    public final boolean patchesTruncated;
     /** The camera counts the hopper; if false the hopper counts are meaningless zeros. */
     public final boolean hopperCounted;
     public final int hopperPollen, hopperRed, hopperBlue;
@@ -62,12 +97,15 @@ public final class MirrorFrame {
     public final int innerRadiusPx, outerRadiusPx;
     private final double[] sectorRadiusPx;
 
-    private MirrorFrame(int frame, int ballsSeen, List<Ball> balls, int flags, int counts,
-                        int innerRadiusPx, int outerRadiusPx, double[] sectorRadiusPx) {
+    private MirrorFrame(int frame, int ballsSeen, List<Ball> balls, List<Patch> patches, int flags,
+                        int counts, int innerRadiusPx, int outerRadiusPx, double[] sectorRadiusPx) {
         this.frame = frame;
         this.ballsSeen = ballsSeen;
         this.balls = balls;
         this.truncated = (flags & FLAG_TRUNCATED) != 0;
+        this.patchesSeen = counts & 0xF;
+        this.patches = patches;
+        this.patchesTruncated = (flags & FLAG_PATCHES_TRUNCATED) != 0;
         this.hopperCounted = (flags & FLAG_HOPPER) != 0;
         this.geometryOverridden = (flags & FLAG_OVERRIDE) != 0;
         this.hopperPollen = (counts >> 12) & 0xF;
@@ -112,12 +150,22 @@ public final class MirrorFrame {
         if (outerPx <= innerPx) return null;
 
         List<Ball> balls = new ArrayList<>(MAX_BALLS);
-        for (int i = BALL_SLOT0; i < SCAN_SLOT0; i++) {
+        for (int i = BALL_SLOT0; i < PATCH_SLOT0; i++) {
             int b = v[i];
             int type = b & 3;
             if (type == 0) continue;
             balls.add(new Ball(BallType.values()[type - 1],
                     (b >> 14) * (2 * Math.PI / 1024), ((b >> 2) & 0xFFF) / 4.0));
+        }
+
+        List<Patch> patches = new ArrayList<>(MAX_PATCHES);
+        for (int i = PATCH_SLOT0; i < SCAN_SLOT0; i++) {
+            int p = v[i];
+            if (p == 0) continue;
+            patches.add(new Patch((p & 1) != 0 ? Alliance.BLUE : Alliance.RED,
+                    (p >> 14) * (2 * Math.PI / 1024),
+                    Math.toRadians(((p >> 8) & 0x3F) / 2.0),
+                    innerPx + ((p >> 1) & 0x7F) / 127.0 * (outerPx - innerPx)));
         }
 
         double[] sectors = new double[SECTORS];
@@ -129,7 +177,7 @@ public final class MirrorFrame {
                     : innerPx + (b - 1) / 253.0 * (outerPx - innerPx);
         }
 
-        return new MirrorFrame(v[2], v[3] >> 16, Collections.unmodifiableList(balls), v[0] & 0xFF,
-                v[3], innerPx, outerPx, sectors);
+        return new MirrorFrame(v[2], v[3] >> 16, Collections.unmodifiableList(balls),
+                Collections.unmodifiableList(patches), v[0] & 0xFF, v[3], innerPx, outerPx, sectors);
     }
 }

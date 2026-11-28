@@ -33,8 +33,9 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     VisionSample — LLResult reduced to per-tag robot-frame positions
 │                     ClusterFit — cluster centre from 2–4 of its tags; CellSighting
 │                     FieldFrame — FTC field frame (m, centre) ↔ Pedro (in, corner)
-│                     MirrorFrame — decodes the mirror camera's packed Python output (balls,
-│                     free-space sectors, hopper) in image terms; not yet wired to a camera
+│                     MirrorFrame — decodes the mirror camera's packed Python output (floor
+│                     balls, free-space sectors, red/blue ROBOT SIGN candidates standing on
+│                     obstacles, hopper) in image terms; not yet wired to a camera
 ├── field/            Cell.java — the four HIVE CELLS and their tag IDs (manual §9.9)
 │                     Alliance.java
 ├── util/             Subsystem.java (the periodic hook Ivy lacks)
