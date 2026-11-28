@@ -4,6 +4,7 @@ import com.bylazar.configurables.annotations.Configurable;
 import com.bylazar.telemetry.TelemetryManager;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.ivy.Scheduler;
+import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
 import org.firstinspires.ftc.robotcore.external.Telemetry;
@@ -13,13 +14,14 @@ import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 import org.firstinspires.ftc.teamcode.subsystems.Battery;
 import org.firstinspires.ftc.teamcode.subsystems.Drive;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
+import org.firstinspires.ftc.teamcode.subsystems.Mirror;
 import org.firstinspires.ftc.teamcode.subsystems.Outtake;
 import org.firstinspires.ftc.teamcode.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.subsystems.Vision;
-import org.firstinspires.ftc.teamcode.util.HeadingHistory;
 import org.firstinspires.ftc.teamcode.util.HubManager;
 import org.firstinspires.ftc.teamcode.util.LoopTimer;
 import org.firstinspires.ftc.teamcode.util.LynxHubs;
+import org.firstinspires.ftc.teamcode.util.PoseHistory;
 import org.firstinspires.ftc.teamcode.util.Subsystem;
 
 import java.util.Arrays;
@@ -38,6 +40,7 @@ import java.util.function.Supplier;
  *   1. startCycle()        clearBulkCache() on every hub      ~0.3 ms
  *   2. read()              all sensor reads (cache hits)      ~0.0 ms
  *   3. follower.update()   localization + drivetrain PIDF     ~0.5 ms
+ *      mirror.track()      other robots, on a new mirror frame  ~0.1 ms
  *   4. Scheduler.execute() ALL decision logic, no I/O         ~0.1 ms
  *   5. write()             gated actuator writes              0–4 ms
  *   6. telemetry()         throttled to ~10 Hz                ~0.0 ms amortised
@@ -54,9 +57,10 @@ import java.util.function.Supplier;
  * and Pedro's path callbacks fire before the scheduler, so a command scheduled by a callback
  * starts on the same iteration.
  *
- * <p>Right after {@code follower.update()} the heading is recorded in a {@link HeadingHistory},
- * which is what lets {@link #aimError(Alliance)} correct a vision measurement for the robot's
- * turn since the frame was captured.
+ * <p>Right after {@code follower.update()} the pose is recorded in a {@link PoseHistory}. That
+ * is what lets {@link #aimError(Alliance)} correct a vision measurement for the robot's turn
+ * since the frame was captured, and what {@link Mirror} places the other robots with (phase 3b,
+ * {@link Mirror#track}: the pose at its frame's capture, which is already in the history).
  */
 @Configurable
 public class Robot {
@@ -78,6 +82,7 @@ public class Robot {
     public final Transfer transfer;
     public final Outtake outtake;
     public final Vision vision;
+    public final Mirror mirror;
 
     private final HubManager hubs;
     private final List<Subsystem> subsystems;
@@ -86,7 +91,7 @@ public class Robot {
     private final LoopTimer updateTimer = new LoopTimer();
     private final LoopTimer executeTimer = new LoopTimer();
     private final LoopTimer writeTimer = new LoopTimer();
-    private final HeadingHistory headings = new HeadingHistory();
+    private final PoseHistory poses = new PoseHistory();
     private final double[] lastShotDistance = {Double.NaN, Double.NaN};    // by Alliance ordinal
 
     private TelemetryManager telemetry;
@@ -100,7 +105,7 @@ public class Robot {
         return new Robot(new LynxHubs(hardwareMap), Constants.createFollower(hardwareMap),
                 battery, Intake.fromHardwareMap(hardwareMap), Transfer.fromHardwareMap(hardwareMap),
                 Outtake.fromHardwareMap(hardwareMap, battery::volts),
-                Vision.fromHardwareMap(hardwareMap));
+                Vision.fromHardwareMap(hardwareMap), Mirror.fromHardwareMap(hardwareMap));
     }
 
     /**
@@ -108,9 +113,16 @@ public class Robot {
      * line ever sees a {@code HardwareMap}. That is what keeps the stack constructible off the
      * robot — {@code new Robot(HubManager.NONE, follower, battery, new Intake(m1, s1, s2),
      * new Transfer(m2), new Outtake(m3, battery::volts), new Vision(VisionSource.NONE))}.
+     * No mirror camera ({@link Mirror} on {@code MirrorSource.NONE}).
      */
     public Robot(HubManager hubs, Follower follower, Battery battery, Intake intake,
                  Transfer transfer, Outtake outtake, Vision vision) {
+        this(hubs, follower, battery, intake, transfer, outtake, vision, Mirror.none());
+    }
+
+    /** As above, with a mirror camera. */
+    public Robot(HubManager hubs, Follower follower, Battery battery, Intake intake,
+                 Transfer transfer, Outtake outtake, Vision vision, Mirror mirror) {
         this.hubs = hubs;
         this.follower = follower;
         this.drive = new Drive(follower);
@@ -119,7 +131,8 @@ public class Robot {
         this.transfer = transfer;
         this.outtake = outtake;
         this.vision = vision;
-        this.subsystems = Arrays.<Subsystem>asList(battery, drive, intake, transfer, outtake, vision);   // add new subsystems here
+        this.mirror = mirror;
+        this.subsystems = Arrays.<Subsystem>asList(battery, drive, intake, transfer, outtake, vision, mirror);   // add new subsystems here
     }
 
     /** Telemetry to Panels only. */
@@ -190,7 +203,9 @@ public class Robot {
         read();
         long t1 = System.nanoTime();
         follower.update();
-        headings.record(System.currentTimeMillis(), follower.pose().heading());
+        Pose pose = follower.pose();
+        poses.record(System.currentTimeMillis(), pose.x(), pose.y(), pose.heading());
+        mirror.track(poses);
         long t2 = System.nanoTime();
         Scheduler.execute();
         long t3 = System.nanoTime();
@@ -260,9 +275,9 @@ public class Robot {
     public double aimError(Alliance alliance) {
         double measured = vision.aimError(alliance);
         if (Double.isNaN(measured)) return measured;
-        double atCapture = headings.headingAt(vision.captureTimeMs());
+        double atCapture = poses.headingAt(vision.captureTimeMs());
         if (Double.isNaN(atCapture)) return measured;
-        double turnedSince = HeadingHistory.wrap(follower.pose().heading() - atCapture);
-        return HeadingHistory.wrap(measured - turnedSince);
+        double turnedSince = PoseHistory.wrap(follower.pose().heading() - atCapture);
+        return PoseHistory.wrap(measured - turnedSince);
     }
 }

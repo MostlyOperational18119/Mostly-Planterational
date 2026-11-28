@@ -9,6 +9,7 @@ import com.pedropathing.math.Pose;
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 import org.junit.After;
 import org.junit.Before;
+import org.firstinspires.ftc.teamcode.vision.FieldMap;
 import org.junit.Test;
 
 /**
@@ -434,5 +435,24 @@ public class AutoPathsTest {
             AutoPaths.SCORING_PARK_FROM_BACK_WALL_IN = scoring[4];
             AutoPaths.SCORING_PARK_FROM_ALLIANCE_WALL_IN = scoring[5];
         }
+    }
+
+    @Test
+    public void theFieldMapPutsWallsAndHivesWhereTheStartFrameHasThem() {
+        FieldMap m = AutoPaths.fieldMap(AutoPaths.Side.AUDIENCE);    // start: back 9, alliance 60
+        assertFalse("the start is open floor", m.isStructure(0, 0, 4));
+        assertTrue("the back wall is 9 in behind", m.isStructure(-10, 0, 0));
+        assertFalse(m.isStructure(-8, 0, 0));
+        assertTrue("the alliance wall is 60 in to the left", m.isStructure(0, 61, 0));
+        assertTrue("our HIVE: 43–88 ahead, -12..13 across", m.isStructure(60, 0, 0));
+        assertFalse(m.isStructure(40, 0, 0));
+        // Theirs is ours turned about the field centre: back 47–92, alliance 72–97.
+        assertTrue(m.isStructure(60, 60 - 85, 0));
+        assertFalse("between the HIVES' ends", m.isStructure(110, -12, 0));
+
+        FieldMap s = AutoPaths.fieldMap(AutoPaths.Side.SCORING);     // start: back 135, alliance 9
+        assertFalse(s.isStructure(0, 0, 4));
+        assertTrue("the far wall is 9 in ahead", s.isStructure(10, 0, 0));
+        assertTrue("our HIVE from the scoring start", s.isStructure(-60, 9 - 60, 0));
     }
 }

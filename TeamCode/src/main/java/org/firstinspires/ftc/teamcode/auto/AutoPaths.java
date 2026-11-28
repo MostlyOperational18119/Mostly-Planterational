@@ -7,6 +7,7 @@ import com.pedropathing.paths.Path;
 import com.pedropathing.paths.interpolator.Interpolator;
 
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
+import org.firstinspires.ftc.teamcode.vision.FieldMap;
 
 /**
  * Every path the autos drive. One set serves both alliances, because the field is
@@ -357,6 +358,39 @@ public final class AutoPaths {
     }
 
     /** A field position, as distances from the back and alliance walls, in a start's frame. */
+    /** The field is 144 in square inside the walls (manual §9.1). */
+    public static final double FIELD_IN = 144;
+
+    /**
+     * Our HIVE's footprint on the floor, as wall distances (Fig. 11-1): 52–97 in from the back
+     * wall, 47–72 in from the alliance wall. The far edge (72) isn't in the drawings as used here;
+     * the field centre line is the most it can be. Check on a real field.
+     */
+    public static final double HIVE_FROM_BACK_WALL_IN = 52, HIVE_TO_BACK_WALL_IN = 97,
+            HIVE_FROM_ALLIANCE_WALL_IN = 47, HIVE_TO_ALLIANCE_WALL_IN = 72;
+
+    /**
+     * The walls and both HIVES in {@code side}'s start frame, for the mirror camera's robot
+     * tracker ({@code Mirror.setFieldMap}). The other alliance's HIVE is ours turned 180° about
+     * the field centre (Fig. 9-2).
+     *
+     * <p>Robots fit under a HIVE, but its whole footprint is marked structure: what the camera
+     * sees there is mostly the HIVE's own legs and base. A robot under a HIVE is therefore not
+     * tracked.
+     */
+    public static FieldMap fieldMap(Side side) {
+        double back = side == Side.AUDIENCE ? AUDIENCE_START_FROM_BACK_WALL_IN : SCORING_START_FROM_BACK_WALL_IN;
+        double wall = side == Side.AUDIENCE ? AUDIENCE_START_FROM_ALLIANCE_WALL_IN : SCORING_START_FROM_ALLIANCE_WALL_IN;
+        Pose fieldLo = fromWalls(0, FIELD_IN, back, wall), fieldHi = fromWalls(FIELD_IN, 0, back, wall);
+        Pose oursLo = fromWalls(HIVE_FROM_BACK_WALL_IN, HIVE_FROM_ALLIANCE_WALL_IN, back, wall);
+        Pose oursHi = fromWalls(HIVE_TO_BACK_WALL_IN, HIVE_TO_ALLIANCE_WALL_IN, back, wall);
+        Pose theirsLo = fromWalls(FIELD_IN - HIVE_TO_BACK_WALL_IN, FIELD_IN - HIVE_TO_ALLIANCE_WALL_IN, back, wall);
+        Pose theirsHi = fromWalls(FIELD_IN - HIVE_FROM_BACK_WALL_IN, FIELD_IN - HIVE_FROM_ALLIANCE_WALL_IN, back, wall);
+        return new FieldMap(fieldLo.x(), fieldLo.y(), fieldHi.x(), fieldHi.y())
+                .withStructure(oursLo.x(), oursLo.y(), oursHi.x(), oursHi.y())
+                .withStructure(theirsLo.x(), theirsLo.y(), theirsHi.x(), theirsHi.y());
+    }
+
     static Pose fromWalls(double fromBackWallIn, double fromAllianceWallIn,
                           double startFromBackWallIn, double startFromAllianceWallIn) {
         return new Pose(fromBackWallIn - startFromBackWallIn,
