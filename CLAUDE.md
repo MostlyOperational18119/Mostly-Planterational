@@ -29,9 +29,10 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     spin/spinFor/spinAt/off, atSpeed/readyToFeed
 │                     Battery.java — battery voltage, sampled every 100 ms (not bulk data)
 │                     Vision.java — HIVE CELL clusters relative to the robot; which CELL is up
-│                     Mirror.java — other robots from the mirror camera (RobotTracker), placed
-│                     with the pose at each frame's capture (Robot calls track() after
-│                     follower.update()); setFieldMap per start (autos: AutoPaths.fieldMap)
+│                     Mirror.java — other robots (RobotTracker) and floor balls (BallMap) from
+│                     the mirror camera, placed with the pose at each frame's capture (Robot
+│                     calls track() after follower.update()); setFieldMap per start (autos:
+│                     AutoPaths.fieldMap); nearestCollectible(alliance, x, y)
 ├── vision/           VisionSource (interface) / LimelightSource (the only Limelight3A user)
 │                     VisionSample — LLResult reduced to per-tag robot-frame positions
 │                     ClusterFit — cluster centre from 2–4 of its tags; CellSighting
@@ -42,13 +43,18 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     MirrorSource / LimelightMirrorSource / MirrorSample — the mirror pipeline's
 │                     output; LimelightSource.ROLE picks APRILTAGS or MIRROR for our one Limelight
 │                     MirrorCalibration — mirror pixel radius → floor inches (measured table),
-│                     image angle → robot bearing (forward angle, mirror flip, camera offset)
+│                     image angle → robot bearing (forward angle, mirror flip, camera offset);
+│                     ballDistance corrects for a ball's centre height with the dome height
 │                     FieldMap — walls + fixed structures (HIVES) as rectangles, pose's frame
 │                     RobotTracker — other robots from the camera's obstacles, no signs needed:
 │                     map vetoes structure, pieces re-joined in inches (a grey robot's corners
 │                     come as separate pieces), alpha-beta tracks (separate range/cross gains),
 │                     closing speed + time to contact; signs vote alliance.
 │                     Tracks are shown in telemetry; nothing acts on them yet
+│                     BallMap — piece map of floor balls in the pose's frame: kept while out of
+│                     view (behind a robot, mast mask, blind ring, beyond the 8 sent), dropped
+│                     after 3 misses in plain view or when we drive over it; nearestCollectible
+│                     = pollen or own nectar, clear of the opponent's. Nothing drives to it yet
 ├── field/            Cell.java — the four HIVE CELLS and their tag IDs (manual §9.9)
 │                     Alliance.java
 │                     FieldMap.java — the field in the alliance frame (x from the back wall,
@@ -139,14 +145,15 @@ TeamCode/src/test/java/org/firstinspires/ftc/teamcode/
 ├── util/             tier 1: WriteGate, LoopTimer, Timeouts, Aim, AimController,
 │                     PoseHistory, ShotMap, RangeController
 ├── vision/           tier 1: FieldFrame, ClusterFit, MirrorFrame (against the script's golden output),
-│                     MirrorCalibration, RobotTracker (on MirrorWorld: rays cast against simulated
-│                     robots, walls and structures, encoded as the script would)
+│                     MirrorCalibration, RobotTracker, BallMap (on MirrorWorld: rays cast against
+│                     simulated robots, walls and structures, balls in front of them, encoded as
+│                     the script would)
 ├── field/            tier 1: CellTest (tag IDs against the manual), FieldMapTest, RouterTest
 ├── auto/             tier 1: AutoPathsTest (park route clears the HIVE, ends in the zone),
 │                     PlannerAutosTest (init preview changes with the up CELL)
 │                     tier 2: BlueAutoMenuTest (every menu option builds and finishes)
 ├── subsystems/       tier 2: IntakeTest, TransferTest, OuttakeTest, DriveTest, VisionTest,
-│                     BatteryTest, MirrorTest (pose at capture, stale/foreign frames)
+│                     BatteryTest, MirrorTest (pose at capture, stale/foreign frames, balls)
 ├── routines/         tier 1: PlannerTest; tier 2: TestRoutinesTest, ShootingRoutinesTest,
 │                     PlannedRoutineTest
 └── RobotTest.java    tier 2: aimError latency correction, phase timing
@@ -301,7 +308,7 @@ or `LimelightSource` silently falls back to no camera and telemetry shows `OFFLI
 (`APRILTAGS`, pipeline 0) or to `Mirror` (`MIRROR`, the Python pipeline at
 `LimelightMirrorSource.PIPELINE`, a placeholder 1). The other then reads `OFFLINE`. With the
 mirror, aiming falls back to the turn stick, until the AprilTags move to a webcam.
-`Mirror`'s calibration (`CALIBRATION_TABLE`, forward angle, flip, dome offset) is placeholders
+`Mirror`'s calibration (`CALIBRATION_TABLE`, forward angle, flip, dome offset, `DOME_HEIGHT_IN`) is placeholders
 until the domes arrive.
 
 **`t6t_rs` does not follow Limelight's docs.** The docs say robot space is x forward / y

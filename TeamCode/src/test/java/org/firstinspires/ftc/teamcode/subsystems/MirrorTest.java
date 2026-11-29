@@ -1,13 +1,16 @@
 package org.firstinspires.ftc.teamcode.subsystems;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.pedropathing.math.Pose;
 
 import org.firstinspires.ftc.teamcode.sim.FakeMirrorSource;
 import org.firstinspires.ftc.teamcode.util.PoseHistory;
+import org.firstinspires.ftc.teamcode.vision.BallMap;
 import org.firstinspires.ftc.teamcode.vision.FieldMap;
+import org.firstinspires.ftc.teamcode.vision.MirrorFrame;
 import org.firstinspires.ftc.teamcode.vision.MirrorSample;
 import org.firstinspires.ftc.teamcode.vision.MirrorWorld;
 import org.firstinspires.ftc.teamcode.vision.RobotTracker;
@@ -118,6 +121,29 @@ public class MirrorTest {
         }
         assertEquals(Mirror.Status.TRACKING, mirror.status());
         assertTrue(mirror.robots().isEmpty());
+    }
+
+    @Test
+    public void placesBallsWithThePoseAtCaptureAndHidesThemWhenStale() {
+        world.ball(MirrorFrame.BallType.POLLEN, 100, 60);
+        camera.online = true;
+        double x = drive(40, 60, 100);
+        for (int i = 0; i < 4; i++) {
+            Pose atCapture = poses.poseAt(now - (long) LATENCY_MS);
+            camera.sample = new MirrorSample(world.output(atCapture), now, LATENCY_MS);
+            cycle();
+            x = drive(x, 60, FRAME_MS);
+        }
+        assertEquals(1, mirror.balls().size());
+        BallMap.Piece p = mirror.balls().get(0);
+        assertEquals(100, p.x(), 0.8);
+        assertEquals(60, p.y(), 0.8);
+        assertEquals(p, mirror.nearestCollectible(null, x, 72));
+
+        drive(x, 0, 200);                                   // the camera stops sending
+        cycle();
+        assertTrue(mirror.balls().isEmpty());
+        assertNull(mirror.nearestCollectible(null, x, 72));
     }
 
     @Test

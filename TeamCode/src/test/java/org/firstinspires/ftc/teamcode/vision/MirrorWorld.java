@@ -12,7 +12,9 @@ import java.util.List;
  * directions is cast from the dome against round robots, rectangular structures and the field
  * walls; the hits are split into obstacles by the script's rules (a jump of more than
  * {@link #JUMP_PX} that doesn't follow the trend) and encoded as {@code mirror_pipeline.py}
- * packs them (format version 3). Signs are added as patches by hand.
+ * packs them (format version 3). Signs are added as patches by hand. Balls are sent as the
+ * script sends them: those on the floor in front of the first obstacle on their ray, inside the
+ * ring, nearest first, at most {@link MirrorFrame#MAX_BALLS}.
  */
 public final class MirrorWorld {
 
@@ -22,11 +24,29 @@ public final class MirrorWorld {
     public static final MirrorCalibration CAL = new MirrorCalibration(
             new double[][] {{R_IN, 10}, {R_OUT, 138}}, Math.PI / 2, false, 0, 0);
 
+    public final MirrorCalibration cal;
     public final List<double[]> robots = new ArrayList<>();      // {x, y, radius}
+    public final List<double[]> balls = new ArrayList<>();       // {x, y, type ordinal}
+    /** A sector the camera can't see, rows [start, end), or null. */
+    public int[] mask;
     public final List<double[]> boxes = new ArrayList<>();       // {x0, y0, x1, y1}
     public double[] walls;                                       // {minX, minY, maxX, maxY} or null
     private final List<int[]> patches = new ArrayList<>(); // packed slot values
     private int frame;
+
+    public MirrorWorld() {
+        this(CAL);
+    }
+
+    /** With another calibration (a dome height, say): the camera "sees" through it. */
+    public MirrorWorld(MirrorCalibration cal) {
+        this.cal = cal;
+    }
+
+    public MirrorWorld ball(MirrorFrame.BallType type, double x, double y) {
+        balls.add(new double[] {x, y, type.ordinal()});
+        return this;
+    }
 
     public MirrorWorld robot(double x, double y) {
         robots.add(new double[] {x, y, 9});
@@ -35,10 +55,10 @@ public final class MirrorWorld {
 
     /** A patch at bearing {@code bearing} (robot frame), {@code widthIn} wide {@code distIn} away. */
     MirrorWorld patch(Alliance colour, double bearing, double widthIn, double distIn) {
-        double ang = CAL.imageAngle(bearing);
+        double ang = cal.imageAngle(bearing);
         int a = (int) Math.round(ang / (2 * Math.PI) * 1024) % 1024;
         int w = (int) Math.max(1, Math.min(63, Math.round(Math.toDegrees(widthIn / distIn) * 2)));
-        double r = CAL.radiusFor(distIn);
+        double r = cal.radiusFor(distIn);
         int rq = (int) Math.max(0, Math.min(127, Math.round((r - R_IN) / (R_OUT - R_IN) * 127)));
         patches.add(new int[] {a << 14 | w << 8 | rq << 1 | (colour == Alliance.BLUE ? 1 : 0)});
         return this;
@@ -49,7 +69,7 @@ public final class MirrorWorld {
     }
 
     /** What the camera would report with us at {@code us}. */
-    MirrorFrame frame(Pose us) {
+    public MirrorFrame frame(Pose us) {
         MirrorFrame f = MirrorFrame.decode(output(us));
         if (f == null) throw new AssertionError("encoder produced an invalid frame");
         return f;
@@ -60,19 +80,40 @@ public final class MirrorWorld {
         int n = MirrorFrame.ROWS;
         double[] hit = new double[n];
         for (int i = 0; i < n; i++) {
-            double b = us.heading() + CAL.bearing((i + 0.5) * MirrorFrame.ROW_RAD);
-            double r = CAL.radiusFor(cast(us.x(), us.y(), Math.cos(b), Math.sin(b)));
+            double b = us.heading() + cal.bearing((i + 0.5) * MirrorFrame.ROW_RAD);
+            double r = cal.radiusFor(cast(us.x(), us.y(), Math.cos(b), Math.sin(b)));
             hit[i] = Double.isNaN(r) ? Double.POSITIVE_INFINITY : r;      // beyond the rim: clear
         }
         List<int[]> objs = objects(hit);                // {start, end, nearRow}
         objs.sort((a, c) -> Double.compare(hit[a[2]], hit[c[2]]));
 
+        // Balls: in the ring, not masked, in front of the first obstacle on their row.
+        List<double[]> seen = new ArrayList<>();                  // {angle, radius, type}
+        for (double[] ball : balls) {
+            MirrorFrame.BallType type = MirrorFrame.BallType.values()[(int) ball[2]];
+            double dx = ball[0] - us.x(), dy = ball[1] - us.y();
+            double r = cal.ballRadiusPx(Math.hypot(dx, dy), BallMap.centreHeight(type));
+            if (Double.isNaN(r) || r < R_IN || r > R_OUT) continue;
+            double ang = cal.imageAngle(Math.atan2(dy, dx) - us.heading());
+            int row = (int) (ang / MirrorFrame.ROW_RAD) % n;
+            if (mask != null && Math.floorMod(row - mask[0], n) < Math.floorMod(mask[1] - mask[0], n)) continue;
+            if (r >= hit[row]) continue;
+            seen.add(new double[] {ang, r, type.ordinal() + 1});
+        }
+        seen.sort((a, c) -> Double.compare(a[1], c[1]));
+
         double[] out = new double[MirrorFrame.SLOTS];
         out[0] = MirrorFrame.MAGIC << 16 | MirrorFrame.VERSION << 8
-                | (objs.size() > MirrorFrame.MAX_OBSTACLES ? 16 : 0);
+                | (objs.size() > MirrorFrame.MAX_OBSTACLES ? 16 : 0)
+                | (seen.size() > MirrorFrame.MAX_BALLS ? 1 : 0) | (mask != null ? 32 : 0);
         out[1] = MirrorFrame.CHECK_WORD;
         out[2] = ++frame;
-        out[3] = Math.min(15, patches.size());
+        out[3] = Math.min(255, seen.size()) << 16 | Math.min(15, patches.size());
+        for (int i = 0; i < Math.min(MirrorFrame.MAX_BALLS, seen.size()); i++) {
+            double[] b = seen.get(i);
+            int a = (int) Math.round(b[0] / (2 * Math.PI) * 1024) % 1024;
+            out[5 + i] = a << 14 | Math.min(0xFFF, (int) Math.round(b[1] * 4)) << 2 | (int) b[2];
+        }
         out[4] = R_IN << 12 | R_OUT;
         int patch0 = 5 + MirrorFrame.MAX_BALLS, obj0 = patch0 + MirrorFrame.MAX_PATCHES;
         for (int i = 0; i < Math.min(MirrorFrame.MAX_PATCHES, patches.size()); i++) {
@@ -86,7 +127,8 @@ public final class MirrorWorld {
             out[obj0 + 2 * k + 1] = q(hit[o[2]], 255) << 16 | q(hit[o[0]], 127) << 9
                     | q(hit[o[1]], 127) << 2 | 1;                         // "found by colour"
         }
-        out[obj0 + 2 * MirrorFrame.MAX_OBSTACLES] = Math.min(15, objs.size()) << 20;
+        out[obj0 + 2 * MirrorFrame.MAX_OBSTACLES] = Math.min(15, objs.size()) << 20
+                | (mask != null ? mask[0] << 10 | mask[1] : 0);
         return out;
     }
 

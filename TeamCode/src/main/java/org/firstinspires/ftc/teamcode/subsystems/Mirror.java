@@ -8,6 +8,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap;
 import org.firstinspires.ftc.teamcode.field.Alliance;
 import org.firstinspires.ftc.teamcode.util.PoseHistory;
 import org.firstinspires.ftc.teamcode.util.Subsystem;
+import org.firstinspires.ftc.teamcode.vision.BallMap;
 import org.firstinspires.ftc.teamcode.vision.FieldMap;
 import org.firstinspires.ftc.teamcode.vision.LimelightMirrorSource;
 import org.firstinspires.ftc.teamcode.vision.MirrorCalibration;
@@ -21,8 +22,8 @@ import java.util.List;
 import java.util.function.LongSupplier;
 
 /**
- * The other robots around us, from the mirror camera: {@link RobotTracker}'s tracks, in the
- * pose's frame (inches, the follower's pose).
+ * What the mirror camera sees around us, in the pose's frame (inches, the follower's pose): the
+ * other robots ({@link RobotTracker}'s tracks) and the balls on the floor ({@link BallMap}).
  *
  * <p>Two steps a cycle, because placing what the camera saw needs our pose <em>at the frame's
  * capture</em>, which only {@code Robot} has:
@@ -30,14 +31,14 @@ import java.util.function.LongSupplier;
  *   <li>{@link #read()} (phase 2) takes the newest sample, as {@code Vision} does.</li>
  *   <li>{@link #track} (phase 3b, right after {@code follower.update()}) decodes a new sample,
  *       looks up the pose at its capture in the {@link PoseHistory}, and folds it into the
- *       tracker. A frame is 20–50 ms old, so its capture time is already in the history.</li>
+ *       tracker and the ball map. A frame is 20–50 ms old, so its capture time is already in the history.</li>
  * </ol>
  * Everything it exposes is then stable for phase 4. It writes nothing, requires nothing and never
- * schedules. Losing the camera costs nothing but the tracks: nothing depends on them yet.
+ * schedules. Losing the camera costs nothing but the tracks and balls: nothing depends on them yet.
  *
  * <p>The {@link FieldMap} is in the pose's frame, so it depends on where the robot started. The
  * autos set it ({@link #setFieldMap}) before their routine starts; without one (TeleOp, whose pose
- * starts at zero anywhere) walls and the HIVES are told from robots only by their width.
+ * starts at zero anywhere) walls and the HIVES are told from robots only by their width, and no ball is off the field.
  */
 @Configurable
 public class Mirror implements Subsystem {
@@ -71,11 +72,15 @@ public class Mirror implements Subsystem {
     public static boolean MIRRORED = false;
     /** The dome's axis from the robot's centre, inches (forward, left). <b>Placeholder</b>. */
     public static double CAMERA_X_IN = 0, CAMERA_Y_IN = 0;
+    /** The mirror's height above the floor, for ball distances. <b>Placeholder</b> (the plan's
+     *  ~19 in stack, less the dome); measure to the dome's middle. 0 turns the correction off. */
+    public static double DOME_HEIGHT_IN = 17;
 
     private final MirrorSource source;
     private final MirrorCalibration calibration;
     private final LongSupplier wallClockMs;
     private RobotTracker tracker;
+    private BallMap ballMap;
 
     // --- refreshed in read() / track(), stable for the cycle ---
     private Status status = Status.OFFLINE;
@@ -96,7 +101,7 @@ public class Mirror implements Subsystem {
     /** The calibration from this class's settings. */
     public static MirrorCalibration calibration() {
         return new MirrorCalibration(CALIBRATION_TABLE, FORWARD_IMAGE_ANGLE, MIRRORED,
-                CAMERA_X_IN, CAMERA_Y_IN);
+                CAMERA_X_IN, CAMERA_Y_IN, DOME_HEIGHT_IN);
     }
 
     public Mirror(MirrorSource source, MirrorCalibration calibration) {
@@ -109,15 +114,16 @@ public class Mirror implements Subsystem {
         this.source = source;
         this.calibration = calibration;
         this.wallClockMs = wallClockMs;
-        this.tracker = new RobotTracker(calibration, FieldMap.NONE);
+        setFieldMap(FieldMap.NONE);
     }
 
     /**
-     * The walls and structures in the pose's frame; forgets every track. Init or the start of a
+     * The walls and structures in the pose's frame; forgets every track and ball. Init or the start of a
      * routine, once the start is known ({@code AutoPaths.fieldMap}).
      */
     public void setFieldMap(FieldMap map) {
         tracker = new RobotTracker(calibration, map);
+        ballMap = new BallMap(calibration, map);
     }
 
     @Override
@@ -155,6 +161,7 @@ public class Mirror implements Subsystem {
                 return;
             }
             tracker.update(frame, sample.captureTimeMs(), atCapture);
+            ballMap.update(frame, sample.captureTimeMs(), atCapture);
             status = Status.TRACKING;
         } else if (status == Status.TRACKING && now - sample.captureTimeMs() > MAX_AGE_MS) {
             status = Status.STALE;                   // the camera stopped sending new results
@@ -181,6 +188,23 @@ public class Mirror implements Subsystem {
             t.addLine(String.format("  #%d %s at (%.0f, %.0f)%s, %.0f in/s", r.id,
                     a == null ? "?" : a.toString(), r.x(), r.y(), range, Math.hypot(r.vx(), r.vy())));
         }
+        t.addLine(ballLine());
+    }
+
+    /** "balls: 3 pollen, 1 red, 0 blue | nearest POLLEN at (40, 12) 28 in away". */
+    private String ballLine() {
+        int[] n = new int[MirrorFrame.BallType.values().length];
+        BallMap.Piece nearest = null;
+        for (BallMap.Piece p : balls()) {
+            n[p.type.ordinal()]++;
+            if (lastPose != null && (nearest == null
+                    || p.distanceTo(lastPose.x(), lastPose.y()) < nearest.distanceTo(lastPose.x(), lastPose.y()))) {
+                nearest = p;
+            }
+        }
+        String line = String.format("balls: %d pollen, %d red, %d blue", n[0], n[1], n[2]);
+        return nearest == null ? line : line + String.format(" | nearest %s at (%.0f, %.0f) %.0f in away",
+                nearest.type, nearest.x(), nearest.y(), nearest.distanceTo(lastPose.x(), lastPose.y()));
     }
 
     @Override
@@ -203,7 +227,20 @@ public class Mirror implements Subsystem {
         return status == Status.TRACKING ? tracker.confirmed() : Collections.<RobotTracker.Track>emptyList();
     }
 
-    /** The newest decoded frame (image terms), or null. For balls and diagnostics. */
+    /**
+     * The balls on the floor, in the pose's frame, including those out of view for now. Empty
+     * unless TRACKING: with no new frames, nothing removes the ones collected or knocked away.
+     */
+    public List<BallMap.Piece> balls() {
+        return status == Status.TRACKING ? ballMap.pieces() : Collections.<BallMap.Piece>emptyList();
+    }
+
+    /** {@link BallMap#nearestCollectible}, or null unless TRACKING. */
+    public BallMap.Piece nearestCollectible(Alliance alliance, double x, double y) {
+        return status == Status.TRACKING ? ballMap.nearestCollectible(alliance, x, y) : null;
+    }
+
+    /** The newest decoded frame (image terms), or null. For diagnostics. */
     public MirrorFrame frame() {
         return frame;
     }
