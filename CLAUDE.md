@@ -80,6 +80,7 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 └── teleop/           DriveTeleOp.java — driver control on the loop contract; hold Y to shoot
                       ShotCalibration.java — measures the flywheel, records SHOT_POINTS
                       DriveMotorTest.java — one drive motor at a time (disabled)
+                      HardwareCheck.java — inventory and one-device testing for a new robot
 
 TeamCode/src/test/java/org/firstinspires/ftc/teamcode/
 ├── sim/              SimRobot (real Robot + Follower over fakes), SimDrivetrain,
