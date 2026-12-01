@@ -79,6 +79,7 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     each set shared by both alliances (the field is 180° symmetric)
 └── teleop/           DriveTeleOp.java — driver control on the loop contract; hold Y to shoot
                       ShotCalibration.java — measures the flywheel, records SHOT_POINTS
+                      IntakeServoCalibration.java — tunes intake and ramp presets on the robot
                       DriveMotorTest.java — one drive motor at a time (disabled)
                       HardwareCheck.java — inventory and one-device testing for a new robot
 
