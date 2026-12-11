@@ -53,4 +53,41 @@ public class AimControllerTest {
         assertEquals(-AimController.MAX_TURN, AimController.turn(-Math.PI), EPS);
         assertTrue(Double.isNaN(AimController.turn(Double.NaN)));
     }
+
+    @Test
+    public void onceAimedItHoldsStillUntilTheErrorPassesReaim() {
+        AimController.Settle settle = new AimController.Settle();
+        double between = (AimController.TOLERANCE + AimController.REAIM) / 2;
+        // Not yet aimed: between the two thresholds it still turns.
+        assertTrue(settle.turn(between) > 0);
+        // Aimed...
+        assertEquals(0, settle.turn(AimController.TOLERANCE / 2), EPS);
+        // ...so drifting back out past TOLERANCE, either way, does not start it hunting.
+        assertEquals(0, settle.turn(between), EPS);
+        assertEquals(0, settle.turn(-between), EPS);
+        // Past REAIM it turns again, and keeps turning until aimed once more.
+        assertTrue(settle.turn(AimController.REAIM * 1.5) > 0);
+        assertTrue(settle.turn(between) > 0);
+    }
+
+    @Test
+    public void aLostTargetOrAResetStartsTheAimAfresh() {
+        AimController.Settle settle = new AimController.Settle();
+        double between = (AimController.TOLERANCE + AimController.REAIM) / 2;
+        settle.turn(0);
+        assertEquals(0, settle.turn(between), EPS);
+        assertTrue(Double.isNaN(settle.turn(Double.NaN)));
+        assertTrue(settle.turn(between) > 0);
+
+        settle.turn(0);
+        settle.reset();
+        assertTrue(settle.turn(between) > 0);
+    }
+
+    @Test
+    public void reaimIsWiderThanTheDeadbandAndNoWiderThanTheShot() {
+        assertTrue(AimController.REAIM > AimController.TOLERANCE);
+        assertTrue(Math.toDegrees(AimController.REAIM)
+                <= org.firstinspires.ftc.teamcode.routines.ShootingRoutines.SHOOT_AIM_TOLERANCE_DEG + 1e-9);
+    }
 }

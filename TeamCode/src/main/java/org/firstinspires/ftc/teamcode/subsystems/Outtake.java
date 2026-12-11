@@ -48,7 +48,7 @@ import java.util.function.DoubleSupplier;
  * <ol>
  *   <li><b>Ticks per rev:</b> turn the flywheel exactly one revolution by hand and read the
  *       encoder count; fix {@link #TICKS_PER_REV} if it is not 28.</li>
- *   <li><b>Feedforward:</b> run at power 1, note the steady rpm, set {@link #KV} to 1 / that
+ *   <li><b>Feedforward:</b> run at power 1, note the steady rpm, set {@link #KV} to 1 / that 
  *       rpm.</li>
  *   <li><b>P:</b> raise {@link #KP} until the speed recovers quickly after a shot without
  *       oscillating.</li>
@@ -89,11 +89,19 @@ public class Outtake implements Subsystem {
     public static double SPIN_POWER = 0.8;
 
     /**
+     * Raw power with no command running: the flywheel always turns a little, so a shot spends
+     * less time speeding up. Starts on the first write after START (the init loop writes
+     * nothing); 0 only at {@link #stop()}. Not voltage compensated.
+     */
+    public static double IDLE_POWER = 0.25;
+
+    /**
      * Fixed launch speed: {@link #spin()}'s target, and {@link #spinFor}'s when it has no
      * distance or no table (today, always — {@link #SHOT_POINTS} is empty). 0 = run open loop
-     * at {@link #SPIN_POWER}. 2300 scores from {@code RangeController.SHOT_DISTANCE_IN}.
+     * at {@link #SPIN_POWER}. 2300 scored from {@code RangeController.SHOT_DISTANCE_IN}; raised
+     * to 2450 for more power.
      */
-    public static double TARGET_RPM = 2300;
+    public static double TARGET_RPM = 2450;
 
     /**
      * Feedforward, power per rpm at {@link Battery#NOMINAL_VOLTS}: 1 / the free speed at power 1
@@ -145,6 +153,8 @@ public class Outtake implements Subsystem {
     private long spinStartNanos;
     private double targetRpm;           // while spinning; 0 or NaN = open loop
     private double openLoopPower;
+    /** Whether {@link #run} or {@link #off()} holds {@link #openLoopPower}; otherwise it idles. */
+    private boolean held;
 
     // --- what write() last commanded, for telemetry and queries ---
     private double power;
@@ -188,7 +198,7 @@ public class Outtake implements Subsystem {
 
     @Override
     public void write() {
-        power = spinning ? spinPower() : openLoopPower;
+        power = spinning ? spinPower() : held ? openLoopPower : IDLE_POWER;
         if (powerGate.changed(power)) motor.setPower(power);
     }
 
@@ -238,7 +248,7 @@ public class Outtake implements Subsystem {
 
     @Override
     public void telemetry(TelemetryManager t) {
-        String target = !spinning ? "" : !closedLoop() ? " (open loop)"
+        String target = !spinning ? (held ? "" : " (idle)") : !closedLoop() ? " (open loop)"
                 : String.format(" / %.0f%s", targetRpm, atSpeed() ? " AT SPEED" : "");
         t.addLine(String.format("outtake: power %.2f | %.0f rpm%s", power, rpm, target));
     }
@@ -247,6 +257,7 @@ public class Outtake implements Subsystem {
     public void stop() {
         spinning = false;
         targetRpm = 0;
+        held = true;            // holds the zero below, not the idle
         openLoopPower = 0;
         power = 0;
         resetIntegral();
@@ -285,8 +296,9 @@ public class Outtake implements Subsystem {
         return Double.isNaN(fromMap) ? TARGET_RPM : fromMap;
     }
 
+    /** Spinning up or held at a power by a command; not the {@link #IDLE_POWER} idle. */
     public boolean running() {
-        return spinning || openLoopPower != 0;
+        return spinning || (held && openLoopPower != 0);
     }
 
     /** Spinning under velocity control and within {@link #AT_SPEED_TOLERANCE_RPM} of target. */
@@ -344,23 +356,31 @@ public class Outtake implements Subsystem {
 
     /**
      * Holds a raw open-loop {@code power} while scheduled, <em>not</em> voltage compensated —
-     * {@code ShotCalibration} measures the free speed with it; zero on any end.
+     * {@code ShotCalibration} measures the free speed with it; back to the idle on any end.
      */
     public CommandBuilder run(double power) {
         return Command.build()
-                .setStart(() -> openLoopPower = power)
+                .setStart(() -> {
+                    held = true;
+                    openLoopPower = power;
+                })
                 .setDone(() -> false)
-                .setEnd(endCondition -> openLoopPower = 0)
+                .setEnd(endCondition -> {
+                    held = false;
+                    openLoopPower = 0;
+                })
                 .requiring(this);
     }
 
     /**
-     * Cuts power and, by taking the requirement, ends whatever was running the flywheel. Not
-     * named {@code stop()}: that is {@link Subsystem#stop()}, the OpMode-exit safe state.
+     * Back to the {@link #IDLE_POWER} idle and, by taking the requirement, ends whatever was
+     * running the flywheel. Not named {@code stop()}: that is {@link Subsystem#stop()}, the
+     * OpMode-exit safe state.
      */
     public CommandBuilder off() {
         return Commands.instant(() -> {
             spinning = false;
+            held = false;
             openLoopPower = 0;
         }).requiring(this);
     }

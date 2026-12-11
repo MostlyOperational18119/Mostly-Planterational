@@ -183,6 +183,26 @@ public final class AutoPaths {
      */
     public static double SCORING_FAR_SHOOT_TURN_FROM = 0.3;
 
+    // FLOWER (audience side, after the second shot)
+    // Inches from the back wall and the alliance wall, as in fromWalls(). Read off the team's
+    // top-down field drawing, not measured on a field: the flower is against the far wall
+    // (its centre about 141.5 in from the back wall, its near edge about 139), on the grid
+    // line two TILES (48 in) out from the alliance wall — 12 in toward the alliance wall from
+    // the second shooting spot. The same drawing puts the HIVE and LOADING ZONE where the
+    // settings above do, which is what fixes which wall is which.
+
+    /**
+     * Where the robot's centre stops to take pollen from the flower, ramp down, facing the far
+     * wall. At 130 an 18 in robot's front is at 139, against the flower's near edge.
+     * <b>Placeholder</b> — set it to where the dropped ramp reaches the flower.
+     */
+    public static double FLOWER_PICKUP_BACK_WALL_IN = 130;
+    /** See {@link #FLOWER_PICKUP_BACK_WALL_IN}: in line with the flower. */
+    public static double FLOWER_PICKUP_ALLIANCE_WALL_IN = 48;
+
+    /** Speed limit on the drive to the flower, in/s, so the intake takes it in. <b>Placeholder.</b> */
+    public static double FLOWER_COLLECT_SPEED_IN_PER_S = 15;
+
     public static final Pose START = new Pose(0, 0, 0);
 
     /** Audience side only, else null: at the start, turned to collect. */
@@ -217,6 +237,30 @@ public final class AutoPaths {
      * heading held at {@link #fieldShoot}'s.
      */
     public final Path toParkFromField;
+
+    /**
+     * Audience side only, else null: {@link #fieldShoot}, turned to face the far wall (the
+     * start's heading), ready to drive to the flower. Turning here clears the HIVE (it ends
+     * 97 in from the back wall; a turning 18 in robot reaches 12.7 in) and the far wall.
+     */
+    public final Pose flowerTurned;
+
+    /** Audience side only, else null: where the robot takes the flower's pollen, facing it. */
+    public final Pose flowerPickup;
+
+    /**
+     * Audience side only, else null: {@link #flowerTurned} to {@link #flowerPickup}, a straight
+     * line angled 12 in toward the alliance wall (the robot strafes as it goes),
+     * heading held, at {@link #FLOWER_COLLECT_SPEED_IN_PER_S}.
+     */
+    public final Path toFlower;
+
+    /**
+     * Audience side only, else null: back from {@link #flowerPickup} to {@link #flowerTurned},
+     * still facing the far wall. The robot turns to shoot only once back there: at the
+     * pickup a turning robot's corners would reach the far wall.
+     */
+    public final Path fromFlower;
 
     /**
      * Scoring side only, else null: the corner of the route to {@link #hive} — out from the
@@ -288,10 +332,22 @@ public final class AutoPaths {
                                     Interpolator.linear(fieldEnd, fieldShoot))
                             .until(1, Interpolator.constant(fieldShoot)));
             toParkFromField = Paths.line(fieldShoot, park).constant(fieldShoot);
+            flowerTurned = fieldShoot.withHeading(START.heading());
+            flowerPickup = fromWalls(FLOWER_PICKUP_BACK_WALL_IN, FLOWER_PICKUP_ALLIANCE_WALL_IN,
+                    PRELOAD_AND_FIELD_BACK_WALL_START, PRELOAD_AND_FIELD_AUDIENCE_WALL_START)
+                    .withHeading(flowerTurned.heading());
+            toFlower = Paths.line(flowerTurned, flowerPickup).constant(flowerTurned)
+                    .with(Constants.foresightConfig.maxVelocityConstraint
+                            .at(FLOWER_COLLECT_SPEED_IN_PER_S));
+            fromFlower = Paths.line(flowerPickup, flowerTurned).constant(flowerTurned);
         } else {
             fieldTurned = null;
             fieldEnd = null;
             toFieldEnd = null;
+            flowerTurned = null;
+            flowerPickup = null;
+            toFlower = null;
+            fromFlower = null;
             approachPark = fromWalls(SCORING_APPROACH_PARK_BACK_WALL_IN,
                     SCORING_APPROACH_PARK_ALLIANCE_WALL_IN,
                     SCORING_START_FROM_BACK_WALL_IN, SCORING_START_FROM_ALLIANCE_WALL_IN);

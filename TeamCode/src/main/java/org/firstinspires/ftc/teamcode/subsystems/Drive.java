@@ -201,10 +201,11 @@ public class Drive implements Subsystem {
      */
     public CommandBuilder aimedTeleopDrive(DoubleSupplier forward, DoubleSupplier strafe,
                                            DoubleSupplier manualTurn, DoubleSupplier aimError) {
-        return teleopDrive(forward, strafe, () -> {
-            double turn = AimController.turn(aimError.getAsDouble());
+        AimController.Settle settle = new AimController.Settle();
+        return driveCommand(forward, strafe, () -> {
+            double turn = settle.turn(aimError.getAsDouble());
             return Double.isNaN(turn) ? manualTurn.getAsDouble() : turn;
-        }, true);
+        }, true, settle::reset);
     }
 
     /**
@@ -231,7 +232,15 @@ public class Drive implements Subsystem {
      */
     public CommandBuilder teleopDrive(DoubleSupplier forward, DoubleSupplier strafe,
                                       DoubleSupplier turn, boolean robotCentric) {
+        return driveCommand(forward, strafe, turn, robotCentric, () -> {});
+    }
+
+    /** {@link #teleopDrive}, running {@code onStart} each time the command starts. */
+    private CommandBuilder driveCommand(DoubleSupplier forward, DoubleSupplier strafe,
+                                        DoubleSupplier turn, boolean robotCentric,
+                                        Runnable onStart) {
         return Command.build()
+                .setStart(onStart)
                 .setExecute(() -> {
                     this.teleopEnabled = true;
                     this.forward = forward.getAsDouble();

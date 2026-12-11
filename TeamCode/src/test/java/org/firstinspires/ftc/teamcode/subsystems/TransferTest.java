@@ -74,7 +74,7 @@ public class TransferTest {
 
         feed.cancel();
         cycle();
-        assertEquals(0.0, transferMotor.power(), 0.0);
+        assertEquals(Transfer.IDLE_POWER, transferMotor.power(), 0.0);
     }
 
     @Test
@@ -100,7 +100,7 @@ public class TransferTest {
         transfer.off().schedule();
         cycle();
         assertFalse(feed.isScheduled());
-        assertEquals(0.0, transferMotor.power(), 0.0);
+        assertEquals(Transfer.IDLE_POWER, transferMotor.power(), 0.0);
     }
 
     @Test
@@ -122,8 +122,8 @@ public class TransferTest {
 
         launch.cancel();
         cycle();
-        assertEquals(0.0, outtakeMotor.power(), 0.0);
-        assertEquals(0.0, transferMotor.power(), 0.0);
+        assertEquals(Outtake.IDLE_POWER, outtakeMotor.power(), 0.0);
+        assertEquals(Transfer.IDLE_POWER, transferMotor.power(), 0.0);
 
         launch.schedule();
         cycle();
@@ -141,7 +141,7 @@ public class TransferTest {
         transfer.reverse().schedule();
         cycle();
         assertFalse(launch.isScheduled());
-        assertEquals(0.0, outtakeMotor.power(), 0.0);
+        assertEquals(Outtake.IDLE_POWER, outtakeMotor.power(), 0.0);
         assertEquals(Transfer.REVERSE_POWER, transferMotor.power(), 0.0);
     }
 
@@ -150,6 +150,14 @@ public class TransferTest {
         Groups.deadline(Commands.waitUntil(() -> true), transfer.feed()).schedule();
         cycle();
         cycle();
-        assertEquals(0.0, transferMotor.power(), 0.0);
+        assertEquals(Transfer.IDLE_POWER, transferMotor.power(), 0.0);
+    }
+
+    @Test
+    public void idlesWithNoCommandFromTheFirstWrite() {
+        assertTrue("nothing written before the loop", transferMotor.writes().isEmpty());
+        cycle();
+        assertEquals(Transfer.IDLE_POWER, transferMotor.power(), 0.0);
+        assertFalse(transfer.running());
     }
 }

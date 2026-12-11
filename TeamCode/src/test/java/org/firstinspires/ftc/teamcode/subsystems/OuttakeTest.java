@@ -111,7 +111,7 @@ public class OuttakeTest {
 
         spin.cancel();
         cycle();
-        assertEquals(0.0, motor.power(), 0.0);
+        assertEquals(Outtake.IDLE_POWER, motor.power(), 0.0);
     }
 
     @Test
@@ -137,7 +137,7 @@ public class OuttakeTest {
         outtake.off().schedule();
         cycle();
         assertFalse(spin.isScheduled());
-        assertEquals(0.0, motor.power(), 0.0);
+        assertEquals(Outtake.IDLE_POWER, motor.power(), 0.0);
     }
 
     @Test
@@ -145,7 +145,16 @@ public class OuttakeTest {
         Groups.deadline(Commands.waitUntil(() -> true), outtake.spin()).schedule();
         cycle();
         cycle();
-        assertEquals(0.0, motor.power(), 0.0);
+        assertEquals(Outtake.IDLE_POWER, motor.power(), 0.0);
+    }
+
+    @Test
+    public void idlesWithNoCommandFromTheFirstWrite() {
+        assertTrue("nothing written before the loop", motor.writes().isEmpty());
+        cycle();
+        assertEquals(Outtake.IDLE_POWER, motor.power(), 0.0);
+        assertFalse("the idle is not a spin", outtake.running());
+        assertFalse(outtake.readyToFeed());
     }
 
     @Test
@@ -204,7 +213,7 @@ public class OuttakeTest {
     }
 
     @Test
-    public void endingSpinCutsPowerUnderVelocityControlToo() {
+    public void endingSpinDropsToTheIdleUnderVelocityControlToo() {
         Outtake.TARGET_RPM = 3000;
         Command spin = outtake.spin();
         spin.schedule();
@@ -212,7 +221,7 @@ public class OuttakeTest {
         cycle();
         spin.cancel();
         cycle();
-        assertEquals(0.0, motor.power(), 0.0);
+        assertEquals(Outtake.IDLE_POWER, motor.power(), 0.0);
         assertFalse(outtake.atSpeed());
     }
 

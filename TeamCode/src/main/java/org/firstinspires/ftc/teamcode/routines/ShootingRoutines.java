@@ -126,6 +126,30 @@ public final class ShootingRoutines {
     public static double FIELD_SHOOT_SETTLE_MS = 750;
 
     /**
+     * {@link #twoTipWithFlower}: how long the robot gets to square up at the second shooting
+     * spot and turn to face the flower.
+     */
+    public static double FLOWER_TURN_TIMEOUT_MS = 2000;
+
+    /**
+     * {@link #twoTipWithFlower}: how long the speed-limited drive to the flower gets. About
+     * 12 in at {@code AutoPaths.FLOWER_COLLECT_SPEED_IN_PER_S}; raise it if either grows.
+     */
+    public static double FLOWER_COLLECT_TIMEOUT_MS = 2500;
+
+    /** How long the intake keeps running at the flower, for its pollen to come in. <b>Placeholder.</b> */
+    public static double FLOWER_COLLECT_DWELL_MS = 750;
+
+    /** {@link #twoTipWithFlower}: backing off the flower, then turning to shoot; each step. */
+    public static double FLOWER_RETURN_TIMEOUT_MS = 2000;
+
+    /**
+     * How long the flower's pollen is fed. <b>Placeholder</b>: how many the flower gives is not
+     * recorded; this is {@link #FIELD_FEED_MS}'s time per pollen for about two.
+     */
+    public static double FLOWER_FEED_MS = 3500;
+
+    /**
      * How long {@link #waitToShootThenPark} waits before it checks the CELL, shoots and parks.
      * What is left of the 30 s autonomous must cover the decision, the shot and the park: up
      * to 21 s with the timeouts above (1 + 4 + 5 + 1.5 + 1.5 + 8), so with all of them running
@@ -133,25 +157,69 @@ public final class ShootingRoutines {
      */
     public static double WAIT_BEFORE_SHOOT_MS = 8000;
 
+    /**
+     * How long the flywheel must <em>stay</em> at speed before the transfer goes to feed speed
+     * and the gate opens. The flywheel can pass through its at-speed band for an instant while
+     * still speeding up; this waits for it to settle there. Any drop out of speed restarts it.
+     * Raise it if shots still leave slow.
+     */
+    public static double GATE_SETTLE_MS = 500;
+
     private ShootingRoutines() {}
 
     /** {@link #feed(Robot, double)} at {@code Intake.COLLECT_POWER} as it starts: TeleOp's. */
     public static CommandBuilder feed(Robot r) {
-        return Groups.parallel(r.transfer.feed(), r.intake.collect());
+        return feed(r, r.intake.collect());
     }
 
     /**
-     * Feeds the flywheel: the transfer lifts pollen into it while the intake runs forward at
-     * {@code intakePower} behind it, until the command ends. The intake has to run — pollen
-     * still in the intake only reaches the transfer while it does. Every launch goes through
-     * this.
+     * Feeds the flywheel, in order, to stop the pollen leaving with side spin:
+     * <ol>
+     *   <li>waits, transfer idling and gate closed, until the flywheel has been
+     *       {@linkplain org.firstinspires.ftc.teamcode.subsystems.Outtake#readyToFeed() at
+     *       speed} for {@link #GATE_SETTLE_MS} without a break;
+     *   <li>then, <em>in the same cycle</em>, sets the transfer to
+     *       {@code Transfer.FEED_POWER}, opens the {@code OutGate} and starts the intake at
+     *       {@code intakePower} — all three reach the hardware in the same write phase.
+     * </ol>
+     * It holds that until the command ends: the gate stays open (it does not re-close as each
+     * shot dips the flywheel), then closes, and the transfer drops back to its idle. The intake
+     * has to run — pollen still in the intake only reaches the transfer while it does. Every
+     * launch goes through this. The wait has no timeout of its own: every caller bounds the
+     * whole feed — a timeout in autonomous, a held or toggled button in TeleOp — so a flywheel
+     * that never reaches speed means no shot.
      *
      * <p>Takes the intake's requirement, and a group claims its members' requirements from its
      * start, so a TeleOp must not bind the intake while a launch is scheduled: a bumper would
      * interrupt the whole launch.
      */
     public static CommandBuilder feed(Robot r, double intakePower) {
-        return Groups.parallel(r.transfer.feed(), r.intake.run(intakePower));
+        return feed(r, r.intake.run(intakePower));
+    }
+
+    private static CommandBuilder feed(Robot r, Command intake) {
+        return Groups.sequential(
+                flywheelSettled(r),
+                Groups.parallel(r.transfer.feed(), r.outGate.open(), intake));
+    }
+
+    /**
+     * Finishes once the flywheel has been ready to feed, unbroken, for {@link #GATE_SETTLE_MS};
+     * any reading out of speed restarts the count, and so does each new start of the command.
+     */
+    private static Command flywheelSettled(Robot r) {
+        long[] since = {-1};
+        return Command.build()
+                .setStart(() -> since[0] = -1)
+                .setDone(() -> {
+                    if (!r.outtake.readyToFeed()) {
+                        since[0] = -1;
+                        return false;
+                    }
+                    long now = System.nanoTime();
+                    if (since[0] < 0) since[0] = now;
+                    return now - since[0] >= GATE_SETTLE_MS * 1e6;
+                });
     }
 
     /** Within {@link #SHOOT_AIM_TOLERANCE_DEG} of the target; false for NaN (no target). */
@@ -298,9 +366,16 @@ public final class ShootingRoutines {
      */
     private static Command squareUpAndPark(Robot r, Pose shootFrom, Path park) {
         return Groups.sequential(
-                Timeouts.limit(r.drive.turnTo(shootFrom.heading()), SQUARE_UP_TIMEOUT_MS),
-                Timeouts.limit(r.drive.hold(shootFrom), SQUARE_UP_TIMEOUT_MS),
+                squareUp(r, shootFrom),
                 Timeouts.limit(r.drive.follow(park), PARK_TIMEOUT_MS)
+        );
+    }
+
+    /** Turns in place back to {@code shootFrom}'s heading, then drives square back to it. */
+    private static Command squareUp(Robot r, Pose shootFrom) {
+        return Groups.sequential(
+                Timeouts.limit(r.drive.turnTo(shootFrom.heading()), SQUARE_UP_TIMEOUT_MS),
+                Timeouts.limit(r.drive.hold(shootFrom), SQUARE_UP_TIMEOUT_MS)
         );
     }
 
@@ -328,6 +403,17 @@ public final class ShootingRoutines {
                                                 Path toSecondShot, Pose secondShotFrom,
                                                 Path park, Consumer<Boolean> onDecided) {
         return Groups.sequential(
+                preloadThenFieldShots(r, alliance, target, collectFrom, toEnd, toSecondShot,
+                        onDecided),
+                squareUpAndPark(r, secondShotFrom, park)
+        );
+    }
+
+    /** {@link #preloadThenFieldCycle} up to and including the second shot, without the park. */
+    private static Command preloadThenFieldShots(Robot r, Alliance alliance, Cell target,
+                                                 Pose collectFrom, Path toEnd,
+                                                 Path toSecondShot, Consumer<Boolean> onDecided) {
+        return Groups.sequential(
                 shootIfUp(r, alliance, target, 0, PRELOAD_FEED_MS, onDecided),
                 Timeouts.limit(r.drive.hold(collectFrom), FIELD_TURN_TIMEOUT_MS),
                 Groups.deadline(
@@ -337,6 +423,55 @@ public final class ShootingRoutines {
                         r.intake.collect()),
                 Timeouts.limit(r.drive.follow(toSecondShot), FIELD_TO_SHOT_TIMEOUT_MS),
                 shootIfUp(r, alliance, target.partner(), FIELD_SHOOT_SETTLE_MS, FIELD_FEED_MS,
+                        onDecided)
+        );
+    }
+
+    /**
+     * The two-tip audience-side auto: {@link #preloadThenFieldCycle}'s two shots (the preload
+     * into {@code target}, which should tip the HIVE, then the four collected pollen into the
+     * other CELL from past the HIVE's far end), then a third:
+     * <ol>
+     *   <li>square up at the second shooting spot and turn to face the far wall, dropping the
+     *       ramp for the flower ({@code Intake.setFlower});
+     *   <li>drive slowly to the flower with the intake running, and wait there briefly;
+     *   <li>raise the ramp ({@code Intake.setWall}), back off to the spot still facing the far
+     *       wall, and only then turn to face the HIVE — turning at the flower would swing the
+     *       robot's corners into the far wall;
+     *   <li>shoot into {@code target.partner()} again if it is still up. From this spot that is
+     *       the only CELL in range: if the second shot tipped the HIVE back, the up CELL is at
+     *       its far end, and ranging on it would drive the robot into the HIVE. So it skips the
+     *       shot rather than chase it;
+     *   <li>park, whether it shot or not, if the OpMode's deadline leaves time.
+     * </ol>
+     * Sequential on purpose, like {@link #preloadThenFieldCycle}: every step starts where the
+     * last left the robot, and each leg has its own timeout.
+     *
+     * @param flowerTurned  {@code secondShotFrom}, facing the far wall
+     * @param toFlower      built at init, from {@code flowerTurned} to the flower
+     * @param fromFlower    built at init, from the flower back to {@code flowerTurned}
+     */
+    public static Command twoTipWithFlower(Robot r, Alliance alliance, Cell target,
+                                           Pose collectFrom, Path toEnd, Path toSecondShot,
+                                           Pose secondShotFrom, Pose flowerTurned,
+                                           Path toFlower, Path fromFlower, Path park,
+                                           Consumer<Boolean> onDecided) {
+        return Groups.sequential(
+                preloadThenFieldShots(r, alliance, target, collectFrom, toEnd, toSecondShot,
+                        onDecided),
+                squareUp(r, secondShotFrom),
+                Groups.parallel(
+                        Timeouts.limit(r.drive.hold(flowerTurned), FLOWER_TURN_TIMEOUT_MS),
+                        r.intake.setFlower()),
+                Groups.deadline(
+                        Groups.sequential(
+                                Timeouts.limit(r.drive.follow(toFlower), FLOWER_COLLECT_TIMEOUT_MS),
+                                Commands.waitMs(FLOWER_COLLECT_DWELL_MS)),
+                        r.intake.collect()),
+                r.intake.setWall(),
+                Timeouts.limit(r.drive.follow(fromFlower), FLOWER_RETURN_TIMEOUT_MS),
+                Timeouts.limit(r.drive.hold(secondShotFrom), FLOWER_RETURN_TIMEOUT_MS),
+                shootIfUp(r, alliance, target.partner(), FIELD_SHOOT_SETTLE_MS, FLOWER_FEED_MS,
                         onDecided),
                 squareUpAndPark(r, secondShotFrom, park)
         );

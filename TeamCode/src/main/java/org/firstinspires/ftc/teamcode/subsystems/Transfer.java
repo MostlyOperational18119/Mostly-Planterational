@@ -21,17 +21,17 @@ import java.util.function.DoubleSupplier;
  * underneath.
  *
  * <p>Same shape as {@link Intake} — a power setpoint that commands set and {@link #write()}
- * flushes, gated, in phase 5. {@link #feed()} and {@link #reverse()} run for as long as they
- * are scheduled and zero the motor when they end, so outside TeleOp they sit under a
- * {@code deadline}, a {@code race} or
- * {@link org.firstinspires.ftc.teamcode.util.Timeouts#limit} (rule 4):
+ * flushes, gated, in phase 5 — except that with no command running it does not stop: it
+ * <b>idles at {@link #IDLE_POWER}</b>, carrying pollen up against the closed {@link OutGate}
+ * so it is queued for the next shot. The idle starts on the first write after START (the init
+ * loop writes nothing) and ends only at {@link #stop()}.
  *
- * <pre>{@code
- * Groups.parallel(outtake.spin(), transfer.feed())     // DriveTeleOp's Y: lift and launch
- * }</pre>
+ * <p>{@link #feed()} and {@link #reverse()} run for as long as they are scheduled and drop back
+ * to the idle when they end, so outside TeleOp they sit under a {@code deadline}, a
+ * {@code race} or {@link org.firstinspires.ftc.teamcode.util.Timeouts#limit} (rule 4).
  *
- * <p>Nothing here waits for the flywheel to reach speed: with the outtake open loop there is
- * no speed to wait on. An {@code Outtake.atSpeed()} query would be what gates {@link #feed()}.
+ * <p>{@code ShootingRoutines.feed} starts {@link #feed()} in the same cycle as it opens the
+ * {@link OutGate}, once the flywheel is at speed.
  */
 @Configurable
 public class Transfer implements Subsystem {
@@ -43,13 +43,17 @@ public class Transfer implements Subsystem {
     private static final DcMotorSimple.Direction DIRECTION = DcMotorSimple.Direction.FORWARD;
 
     // Panels-editable; a command reads them when it starts, so an edit applies on the next press.
-    public static double FEED_POWER = 0.6;
+    public static double FEED_POWER = 0.75;
+    /** Always running, with no command: holds pollen against the closed gate. */
+    public static double IDLE_POWER = 0.3;
     public static double REVERSE_POWER = -0.6;
 
     private final DcMotorEx motor;
     private final WriteGate powerGate = new WriteGate(WriteGate.MOTOR_POWER);
 
     // --- setpoint, mutated by commands in phase 4 ---
+    /** Whether a command is driving the motor; otherwise it idles at {@link #IDLE_POWER}. */
+    private boolean commanded;
     private double power;
 
     /** The competition path: the lookup and one-time motor configuration, at init. */
@@ -72,16 +76,19 @@ public class Transfer implements Subsystem {
 
     @Override
     public void write() {
-        if (powerGate.changed(power)) motor.setPower(power);
+        double p = power();
+        if (powerGate.changed(p)) motor.setPower(p);
     }
 
     @Override
     public void telemetry(TelemetryManager t) {
-        t.addLine(String.format("transfer: power %.2f", power));
+        t.addLine(String.format("transfer: power %.2f%s", power(),
+                commanded ? "" : " (idle)"));
     }
 
     @Override
     public void stop() {
+        commanded = true;       // holds the zero below, not the idle
         power = 0;
         powerGate.invalidate();
         motor.setPower(0);
@@ -89,12 +96,14 @@ public class Transfer implements Subsystem {
 
     // --- queries: safe in phase 4 ---
 
+    /** The power the motor is set to: the command's, or {@link #IDLE_POWER} with none. */
     public double power() {
-        return power;
+        return commanded ? power : IDLE_POWER;
     }
 
+    /** A command is driving it — feeding, reversing, any {@code run} — not idling. */
     public boolean running() {
-        return power != 0;
+        return commanded && power != 0;
     }
 
     // --- commands ---
@@ -109,7 +118,7 @@ public class Transfer implements Subsystem {
         return run(() -> REVERSE_POWER);
     }
 
-    /** Holds {@code power} while scheduled; zero on any end. */
+    /** Holds {@code power} while scheduled; back to the idle on any end. */
     public CommandBuilder run(double power) {
         return run(() -> power);
     }
@@ -117,17 +126,26 @@ public class Transfer implements Subsystem {
     /** {@link #run(double)} with the power read each time the command starts. */
     public CommandBuilder run(DoubleSupplier power) {
         return Command.build()
-                .setStart(() -> this.power = power.getAsDouble())
+                .setStart(() -> command(power.getAsDouble()))
                 .setDone(() -> false)
-                .setEnd(endCondition -> this.power = 0)
+                .setEnd(endCondition -> idle())
                 .requiring(this);
     }
 
+    private void command(double power) {
+        commanded = true;
+        this.power = power;
+    }
+
+    private void idle() {
+        commanded = false;
+    }
+
     /**
-     * Zeroes the transfer and, by taking the requirement, ends whatever was running it. Not
+     * Back to the idle and, by taking the requirement, ends whatever was running it. Not
      * named {@code stop()}: that is {@link Subsystem#stop()}, the OpMode-exit safe state.
      */
     public CommandBuilder off() {
-        return Commands.instant(() -> power = 0).requiring(this);
+        return Commands.instant(this::idle).requiring(this);
     }
 }

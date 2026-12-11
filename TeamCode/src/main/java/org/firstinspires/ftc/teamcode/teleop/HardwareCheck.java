@@ -149,7 +149,7 @@ public class HardwareCheck extends LinearOpMode {
                 drive.frontLeftName.get(), drive.frontRightName.get(),
                 drive.backLeftName.get(), drive.backRightName.get(),
                 "intake", "intakeServo", "ramp", // Intake.fromHardwareMap
-                "transfer", "outtake",           // Transfer/Outtake.fromHardwareMap
+                "transfer", "outtake", "outGate", // Transfer/Outtake/OutGate.fromHardwareMap
                 Constants.localizerConfig.name.get(), LimelightSource.NAME));
         missing.removeAll(configuredNames);
 
