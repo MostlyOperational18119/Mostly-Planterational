@@ -24,8 +24,8 @@ import java.util.Set;
  *   <li><b>Shoot</b> if holding anything and some shooting spot for a CELL that may be up can be
  *       reached, shot from, and parked from in the time left. Cheapest such spot wins.
  *   <li><b>Collect</b> at the cheapest unvisited pickup if the robot has room for what it
- *       gives ({@link GameRules#MAX_POSSESSION}) and there is time to collect, shoot it and
- *       still park.
+ *       gives ({@link GameRules#MAX_POSSESSION}) and there is time to collect and park.
+ *       Prefer pickups that also leave time for a shot. Recheck the clock after intake.
  *   <li><b>Park</b> otherwise. Parking itself is always planned for: nothing is chosen that
  *       would leave too little time to reach the LOADING ZONE.
  * </ol>
@@ -116,13 +116,24 @@ public final class Planner {
         }
 
         Plan best = null;
+        Plan carry = null;
+        double cheapestPickupMs = Double.POSITIVE_INFINITY;
         for (FieldMap.Pickup p : s.pickups) {
             if (s.held + p.expected > GameRules.MAX_POSSESSION) continue;   // possession limit
             Router.Route there = Router.route(s.pose, p.from);
             double step = driveMs(there) + collectMs(p);
-            // Worth it only if what it collects can be shot and the robot still park.
+            // For a carry into TeleOp, consider only the quickest pickup. Don't detour to
+            // a farther one just because it ends closer to park.
+            if (step < cheapestPickupMs) {
+                cheapestPickupMs = step;
+                double withPark = step + parkMs(p.to);
+                carry = withPark <= left ? new Plan(Kind.COLLECT, null, p, p.from, there, step,
+                        String.format("intake + park, %.1fs of %.1fs", withPark / 1000, left / 1000))
+                        : null;
+            }
+
             double after = Double.POSITIVE_INFINITY;
-            for (FieldMap.ShotSpot spot : FieldMap.shotSpots()) {
+            for (FieldMap.ShotSpot spot : candidateSpots(s)) {
                 after = Math.min(after, driveMs(Router.route(p.to, spot.pose))
                         + shotMs(s.held + p.expected) + parkMs(spot.pose));
             }
@@ -133,6 +144,7 @@ public final class Planner {
             }
         }
         if (best != null) return best;
+        if (carry != null) return carry;
 
         Pose park = FieldMap.park(s.pose.heading());
         Router.Route there = Router.route(s.pose, park);

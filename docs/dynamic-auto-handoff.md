@@ -15,7 +15,7 @@ where things are on the field, and decides at each step what to do next.
 | `field/FieldMap.java` | The field in the **alliance frame**: x = inches from the back wall, y = 144 − inches from the alliance wall. It is one map for both alliances, because blue's field is red's turned 180°. It holds both HIVES as keep-outs, the LOADING ZONE, the two starts, a shooting spot for each CELL, the pickups (back-wall line, near flower against the alliance wall, far flower), the park spot and the robot's size. |
 | `field/GameRules.java` | The rules the decisions check: the 30 s clock, possession limit 4, preload 3, PARK. It also lists rules not yet encoded, which a TeleOp planner will need. |
 | `field/Router.java` | The shortest route round both HIVES, grown by the robot's radius + 2 in, so the robot can turn anywhere on the way. It doesn't use the gap under the HIVE. |
-| `routines/Planner.java` | A pure decision function. **Shoot** if it holds pollen and can reach a spot for a CELL that may be up, shoot and still park. Otherwise **collect** at the cheapest pickup it has room for, if it can then shoot that and park. Otherwise **park**. |
+| `routines/Planner.java` | A pure decision function. **Shoot** if it holds pollen and can reach a spot for a CELL that may be up, shoot and still park. Prefer a **collection** that leaves time to shoot and park. If none fits, try the quickest pickup within the possession limit, reserving time to park from its endpoint. Otherwise **park**. |
 | `routines/PlannedRoutine.java` | The Ivy command that carries out the plan. It asks the planner, runs that step, updates what it knows (the up CELL from vision, pieces held), and asks again. It builds each path when it decides (CLAUDE.md rule 6's one exception), and never turns within a robot radius of a wall. |
 | `auto/AutoOption`, `AutoMenus`, `AutoMenuBase` | Two **Planner** options at the end of both menus, one for each start. The follower's pose is set in `FieldMap`'s frame at START. The fixed autos are unchanged and still the defaults. |
 
@@ -41,8 +41,9 @@ Where to place the robot for each start, drawn to scale:
    - it goes round the HIVES, not under them;
    - it arrives facing the CELL it is about to shoot;
    - it ends inside the LOADING ZONE.
-2. **Measure the timings it plans with.** Its choices are only as good as these. With the
-   placeholder feeds it picks the flower; with 2.5–3 s feeds it picks the back-wall line.
+2. **Measure the timings it plans with.** After the audience preload, look for
+   `COLLECT at back-wall line`. If the header says `intake + park`, the planner expects to
+   carry pollen into TeleOp. It checks the clock again after intake and shoots if time permits.
    - `ShootingRoutines.PRELOAD_FEED_MS` (5000) and `FIELD_FEED_MS` (6500): how long feeding
      3 or 4 pollen really takes. The feed always runs for the whole time, so too long wastes it.
    - `Planner.DRIVE_IN_PER_S` (30): the average speed over a route, starts and stops included.

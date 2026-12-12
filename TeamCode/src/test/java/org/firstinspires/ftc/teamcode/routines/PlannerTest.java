@@ -56,6 +56,26 @@ public class PlannerTest {
     }
 
     @Test
+    public void audiencePreloadLeavesTimeToIntakeEvenWhenAnotherFullShotDoesNotFit() {
+        Planner.Situation s = afterThePreload(10_000);
+        Planner.Plan pickup = Planner.decide(s);
+        assertEquals(Planner.Kind.COLLECT, pickup.kind);
+        assertEquals("back-wall line", pickup.pickup.name);
+
+        // After intake, use the actual clock. A late finish still leaves time to park.
+        s.pose = pickup.pickup.to;
+        s.held = pickup.pickup.expected;
+        s.pickups.remove(pickup.pickup);
+        s.elapsedMs = 16_000;
+        assertEquals(Planner.Kind.PARK, Planner.decide(s).kind);
+    }
+
+    @Test
+    public void emptyItParksWhenIntakeWouldSpendTheParkReserve() {
+        assertEquals(Planner.Kind.PARK, Planner.decide(afterThePreload(22_000)).kind);
+    }
+
+    @Test
     public void afterThePreloadItNeverCrossesTheFieldForTheFarFlower() {
         // On the robot it did: a 3-pollen far flower was budgeted a shorter feed than the
         // 4 along the back wall, so for a moment only the far flower "fitted".
