@@ -180,7 +180,12 @@ public final class Planner {
     }
 
     static double collectMs(FieldMap.Pickup p) {
-        return p.from.distance(p.to) / p.speedInPerS * 1000 + ShootingRoutines.FIELD_COLLECT_DWELL_MS
-                + DRIVE_OVERHEAD_MS;
+        return p.from.distance(p.to) / p.speedInPerS * 1000 + dwellMs(p) + DRIVE_OVERHEAD_MS;
+    }
+
+    /** How long the intake keeps running at the end of a pickup: a flower takes longer. */
+    static double dwellMs(FieldMap.Pickup p) {
+        return p.flower ? ShootingRoutines.FLOWER_COLLECT_DWELL_MS
+                : ShootingRoutines.FIELD_COLLECT_DWELL_MS;
     }
 }

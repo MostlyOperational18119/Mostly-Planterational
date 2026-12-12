@@ -12,7 +12,7 @@ where things are on the field, and decides at each step what to do next.
 
 | File | Job |
 |---|---|
-| `field/FieldMap.java` | The field in the **alliance frame**: x = inches from the back wall, y = 144 − inches from the alliance wall. It is one map for both alliances, because blue's field is red's turned 180°. It holds both HIVES as keep-outs, the LOADING ZONE, the two starts, a shooting spot for each CELL, the pickups (back-wall line and flower), the park spot and the robot's size. |
+| `field/FieldMap.java` | The field in the **alliance frame**: x = inches from the back wall, y = 144 − inches from the alliance wall. It is one map for both alliances, because blue's field is red's turned 180°. It holds both HIVES as keep-outs, the LOADING ZONE, the two starts, a shooting spot for each CELL, the pickups (back-wall line, near flower against the alliance wall, far flower), the park spot and the robot's size. |
 | `field/GameRules.java` | The rules the decisions check: the 30 s clock, possession limit 4, preload 3, PARK. It also lists rules not yet encoded, which a TeleOp planner will need. |
 | `field/Router.java` | The shortest route round both HIVES, grown by the robot's radius + 2 in, so the robot can turn anywhere on the way. It doesn't use the gap under the HIVE. |
 | `routines/Planner.java` | A pure decision function. **Shoot** if it holds pollen and can reach a spot for a CELL that may be up, shoot and still park. Otherwise **collect** at the cheapest pickup it has room for, if it can then shoot that and park. Otherwise **park**. |
@@ -36,7 +36,7 @@ Where to place the robot for each start, drawn to scale:
 ## First things to do on the robot
 
 1. **Run each Planner option once**, everyone off the field. The Driver Station's header
-   shows each decision and why, for example `plan: 8.2s: COLLECT at flower (room for 3, …)`.
+   shows each decision and why, for example `plan: 8.2s: COLLECT at back-wall line (room for 4, …)`.
    Check:
    - it goes round the HIVES, not under them;
    - it arrives facing the CELL it is about to shoot;
@@ -51,8 +51,8 @@ Where to place the robot for each start, drawn to scale:
    drawings, not a real field:
    - the HIVE's far edge (72 in from the alliance wall, a guess);
    - the shooting spots (back 12 and back 120, both 60 in from the alliance wall);
-   - the flower pickup;
-   - `FLOWER_EXPECTED` (3), a guess at how many pollen a flower gives.
+   - the flower pickups (the near flower's stop, `NEAR_FLOWER_PICKUP_ALLIANCE_WALL_IN`, is
+     worked out from the robot's length, not driven);
 
 ## Known limits
 

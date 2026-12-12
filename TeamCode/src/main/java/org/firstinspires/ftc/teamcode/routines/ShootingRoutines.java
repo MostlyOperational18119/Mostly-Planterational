@@ -133,12 +133,15 @@ public final class ShootingRoutines {
 
     /**
      * {@link #twoTipWithFlower}: how long the speed-limited drive to the flower gets. About
-     * 12 in at {@code AutoPaths.FLOWER_COLLECT_SPEED_IN_PER_S}; raise it if either grows.
+     * 7 in at {@code AutoPaths.FLOWER_COLLECT_SPEED_IN_PER_S}; raise it if either grows.
      */
     public static double FLOWER_COLLECT_TIMEOUT_MS = 2500;
 
-    /** How long the intake keeps running at the flower, for its pollen to come in. <b>Placeholder.</b> */
-    public static double FLOWER_COLLECT_DWELL_MS = 750;
+    /**
+     * How long the intake keeps running at the flower, for its pollen to come in. Raised from
+     * 750 by 500 ms: the flower's pollen were not all in. <b>Placeholder.</b>
+     */
+    public static double FLOWER_COLLECT_DWELL_MS = 1250;
 
     /** {@link #twoTipWithFlower}: backing off the flower, then turning to shoot; each step. */
     public static double FLOWER_RETURN_TIMEOUT_MS = 2000;

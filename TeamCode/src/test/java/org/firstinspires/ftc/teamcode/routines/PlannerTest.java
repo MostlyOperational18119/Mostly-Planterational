@@ -45,6 +45,37 @@ public class PlannerTest {
         assertEquals("back-wall line", p.pickup.name);
     }
 
+    /** Just after the preload's shot from the audience start: empty, the far CELL likely up. */
+    private static Planner.Situation afterThePreload(double elapsedMs) {
+        Planner.Situation s = at(FieldMap.Start.AUDIENCE);
+        s.pose = FieldMap.shotSpots().get(0).pose;
+        s.held = 0;
+        s.likely = Cell.Side.FAR;
+        s.elapsedMs = elapsedMs;
+        return s;
+    }
+
+    @Test
+    public void afterThePreloadItNeverCrossesTheFieldForTheFarFlower() {
+        // On the robot it did: a 3-pollen far flower was budgeted a shorter feed than the
+        // 4 along the back wall, so for a moment only the far flower "fitted".
+        for (double t = 0; t <= 20_000; t += 100) {
+            Planner.Plan p = Planner.decide(afterThePreload(t));
+            if (p.kind == Planner.Kind.COLLECT) {
+                assertEquals("at " + t + " ms", "back-wall line", p.pickup.name);
+            }
+        }
+    }
+
+    @Test
+    public void withTheLineTakenTheNearFlowerBeatsTheFarOne() {
+        Planner.Situation s = afterThePreload(0);
+        s.pickups.remove(0);                            // the back-wall line
+        Planner.Plan p = Planner.decide(s);
+        assertEquals(Planner.Kind.COLLECT, p.kind);
+        assertEquals("near flower", p.pickup.name);
+    }
+
     @Test
     public void afterCollectingItShootsWhereTheLastShotShouldHaveTippedIt() {
         Planner.Situation s = at(FieldMap.Start.AUDIENCE);

@@ -192,7 +192,7 @@ public final class PlannedRoutine {
                                 Groups.sequential(
                                         Timeouts.limit(r.drive.follow(along),
                                                 alongMs * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS),
-                                        Commands.waitMs(ShootingRoutines.FIELD_COLLECT_DWELL_MS)),
+                                        Commands.waitMs(Planner.dwellMs(pickup))),
                                 r.intake.collect()),
                         pickup.flower ? r.intake.setWall() : Commands.instant(() -> {}));
             default:

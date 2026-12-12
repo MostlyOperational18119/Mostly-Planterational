@@ -75,7 +75,7 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     the same shoot-if-up and park (not yet driven on a field)
 │                     RedPreloadAndFieldAuto / BluePreloadAndFieldAuto — "Red/Blue: Preload +
 │                     Field": audience side, shoot the preload, collect 4, drive
-│                     round to the HIVE's far end (back 120, alliance 60) and shoot
+│                     round to the HIVE's far end (back 124, alliance 60) and shoot
 │                     them into its other CELL, then park (not yet driven on a field)
 │                     RedScoringWaitAuto / BlueAudienceWaitAuto — Side.SCORING: from the corner,
 │                     back 135 / alliance 9, drive to that same far-end spot, wait
@@ -91,6 +91,10 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     on it drives into the HIVE), park. FLOWER_* positions are placeholders
 │                     Both menus end with two Planner options (audience start, scoring
 │                     corner): PlannedRoutine, pose set in FieldMap's frame (not yet driven)
+│                     RedPlannerAuto / BluePlannerAuto — "Red/Blue: Planner": the planner as
+│                     its own OpMode (PlannerAutoBase): start picked with dpad left/right in
+│                     init, which previews the first decision from what vision sees
+│                     (PlannerAutos.firstPlan); not yet driven
 │                     AutoPaths.java — every auto's Paths, from the manual's field drawings;
 │                     audience and scoring sides have their own start, approach and park,
 │                     each set shared by both alliances (the field is 180° symmetric)
@@ -109,7 +113,8 @@ TeamCode/src/test/java/org/firstinspires/ftc/teamcode/
 │                     HeadingHistory, ShotMap, RangeController
 ├── vision/           tier 1: FieldFrame, ClusterFit
 ├── field/            tier 1: CellTest (tag IDs against the manual), FieldMapTest, RouterTest
-├── auto/             tier 1: AutoPathsTest (park route clears the HIVE, ends in the zone)
+├── auto/             tier 1: AutoPathsTest (park route clears the HIVE, ends in the zone),
+│                     PlannerAutosTest (init preview changes with the up CELL)
 │                     tier 2: BlueAutoMenuTest (every menu option builds and finishes)
 ├── subsystems/       tier 2: IntakeTest, TransferTest, OuttakeTest, DriveTest, VisionTest,
 │                     BatteryTest

@@ -153,8 +153,10 @@ public final class AutoPaths {
      * Where the collected pollen is shot from: past the far end of the HIVE, on its centre line
      * (the start's distance from the alliance wall), facing back at it. From there the camera
      * sees the HIVE's other CELL, the one the preload's shot should have flipped up. Inches.
+     * 124, not 120: from 120 the shot hit the CELL's bottom lip, so it was moved 4 in back
+     * (away from the HIVE). {@code FieldMap.FAR_SPOT_FROM_BACK_WALL_IN} matches it.
      */
-    public static double PRELOAD_AND_FIELD_SHOOT_BACK_WALL_IN = 120;
+    public static double PRELOAD_AND_FIELD_SHOOT_BACK_WALL_IN = 124;
     /** See {@link #PRELOAD_AND_FIELD_SHOOT_BACK_WALL_IN}. */
     public static double PRELOAD_AND_FIELD_SHOOT_ALLIANCE_WALL_IN = 60;
 
@@ -193,10 +195,11 @@ public final class AutoPaths {
 
     /**
      * Where the robot's centre stops to take pollen from the flower, ramp down, facing the far
-     * wall. At 130 an 18 in robot's front is at 139, against the flower's near edge.
-     * <b>Placeholder</b> — set it to where the dropped ramp reaches the flower.
+     * wall. At 131 an 18 in robot's front is at 140, an inch into the flower's near edge (130
+     * stopped an inch short). <b>Placeholder</b> — set it to where the dropped ramp reaches
+     * the flower.
      */
-    public static double FLOWER_PICKUP_BACK_WALL_IN = 130;
+    public static double FLOWER_PICKUP_BACK_WALL_IN = 131;
     /** See {@link #FLOWER_PICKUP_BACK_WALL_IN}: in line with the flower. */
     public static double FLOWER_PICKUP_ALLIANCE_WALL_IN = 48;
 

@@ -136,8 +136,11 @@ public final class FieldMap {
      * it — the start, moved out a little for a robot coming back to it.
      */
     public static double AUDIENCE_SPOT_FROM_BACK_WALL_IN = 12;
-    /** Shooting at the far CELL: past the HIVE's far end, facing back at it. */
-    public static double FAR_SPOT_FROM_BACK_WALL_IN = 120;
+    /**
+     * Shooting at the far CELL: past the HIVE's far end, facing back at it. 124, as
+     * {@code AutoPaths.PRELOAD_AND_FIELD_SHOOT_BACK_WALL_IN}: from 120 the shot hit the lip.
+     */
+    public static double FAR_SPOT_FROM_BACK_WALL_IN = 124;
     /** Both spots: in line with the HIVE, inches from the alliance wall. */
     public static double SPOT_FROM_ALLIANCE_WALL_IN = 60;
 
@@ -186,15 +189,33 @@ public final class FieldMap {
     public static double LINE_SPEED_IN_PER_S = 20;
     public static int LINE_EXPECTED = 4;
 
-    // The flower against the far wall, two TILES out from the alliance wall (AutoPaths' FLOWER_*,
-    // unchanged). Placeholders: read off a drawing, not measured.
-    public static double FLOWER_FROM_BACK_WALL_IN = 120;
+    // The far flower, against the far wall, two TILES out from the alliance wall (AutoPaths'
+    // FLOWER_*). Placeholders: read off a drawing, not measured. Approached from the far spot.
+    public static double FLOWER_FROM_BACK_WALL_IN = 124;     // the far spot
     public static double FLOWER_FROM_ALLIANCE_WALL_IN = 60;
-    public static double FLOWER_PICKUP_BACK_WALL_IN = 130;
+    public static double FLOWER_PICKUP_BACK_WALL_IN = 131;
     public static double FLOWER_PICKUP_ALLIANCE_WALL_IN = 48;
     public static double FLOWER_SPEED_IN_PER_S = 15;
-    /** <b>Placeholder</b>: how many a flower gives. */
-    public static int FLOWER_EXPECTED = 3;
+    /**
+     * How many pollen a flower holds: 4, every flower (the team's count). It was a guess of 3,
+     * and that made the far flower look cheaper than the 4 along the back wall — a 3-pollen feed
+     * is budgeted shorter than a 4-pollen one — so the planner drove across the field for it.
+     */
+    public static int FLOWER_EXPECTED = 4;
+
+    // The near flower, against the ALLIANCE wall: its centre about 47 in from the back wall and
+    // 2.5 in from the alliance wall (the team's measurement), so its edge is about 5 in out.
+    // Collected facing the alliance wall, driving straight in from NEAR_FLOWER_FROM_*.
+    public static double NEAR_FLOWER_BACK_WALL_IN = 47;
+    /**
+     * Where the robot's centre stops, facing the alliance wall: half the robot's length (7.7)
+     * plus the flower's edge (5) plus 0.3, so the front stops where it does at the far flower.
+     * <b>Not yet driven</b> — set it to where the dropped ramp reaches the flower.
+     */
+    public static double NEAR_FLOWER_PICKUP_ALLIANCE_WALL_IN = 13;
+    /** Where the slow drive in starts: 12 in out from the pickup, as at the far flower. */
+    public static double NEAR_FLOWER_FROM_ALLIANCE_WALL_IN = 25;
+    public static double NEAR_FLOWER_SPEED_IN_PER_S = 15;
 
     public static List<Pickup> pickups() {
         double h = Math.PI / 2;    // facing the alliance wall
@@ -203,7 +224,11 @@ public final class FieldMap {
                         at(LINE_FROM_BACK_WALL_IN, LINE_START_FROM_ALLIANCE_WALL_IN, h),
                         at(LINE_END_FROM_BACK_WALL_IN, LINE_END_FROM_ALLIANCE_WALL_IN, h),
                         LINE_SPEED_IN_PER_S, LINE_EXPECTED, false),
-                new Pickup("flower",
+                new Pickup("near flower",
+                        at(NEAR_FLOWER_BACK_WALL_IN, NEAR_FLOWER_FROM_ALLIANCE_WALL_IN, h),
+                        at(NEAR_FLOWER_BACK_WALL_IN, NEAR_FLOWER_PICKUP_ALLIANCE_WALL_IN, h),
+                        NEAR_FLOWER_SPEED_IN_PER_S, FLOWER_EXPECTED, true),
+                new Pickup("far flower",
                         at(FLOWER_FROM_BACK_WALL_IN, FLOWER_FROM_ALLIANCE_WALL_IN, 0),
                         at(FLOWER_PICKUP_BACK_WALL_IN, FLOWER_PICKUP_ALLIANCE_WALL_IN, 0),
                         FLOWER_SPEED_IN_PER_S, FLOWER_EXPECTED, true));
