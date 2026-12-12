@@ -115,10 +115,10 @@ architecture doc's implementation order (§10) has code; what is left needs the 
   speed is chosen by distance: `Outtake.spinFor` looks up `SHOT_POINTS` (a measured
   distance→rpm table, interpolated, ends held) with the Limelight's distance to the up CELL
   (`Robot.shotDistance`, last sighting held while out of view). `SHOT_POINTS` is still empty,
-  so in practice it runs **closed loop at a fixed `TARGET_RPM = 3000`**. After the redesign
-  `KV = 1/5000` settled ~400 rpm under target at every speed, so `KV` is now `1/3250` (estimated
-  from that, not measured) and the controller has an integral term (`KI`, active within
-  `INTEGRAL_ZONE_RPM`) to remove what is left; feeding waits for ±`AT_SPEED_TOLERANCE_RPM`.
+  so in practice it runs **closed loop at a fixed `TARGET_RPM = 2450`**. `KV = 1/4350` is
+  measured on the plated robot (`ShotCalibration`'s free-speed test), and the controller has an
+  integral term (`KI`, active within `INTEGRAL_ZONE_RPM`) to remove what is left; feeding waits
+  for ±`AT_SPEED_TOLERANCE_RPM`, held for `ShootingRoutines.GATE_SETTLE_MS`, before the out gate opens.
   `TICKS_PER_REV = 28`, `KP` and `KI` are still unverified/untuned. Its output is
   voltage compensated (× 12 V ÷ `Battery.volts()`), because intake current sagged the battery
   enough to drop shots; `SPIN_POWER`/`KV`/`KP` are therefore "at 12 V". The

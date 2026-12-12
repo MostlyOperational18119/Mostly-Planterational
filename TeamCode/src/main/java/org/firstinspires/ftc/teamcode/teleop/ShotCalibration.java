@@ -34,9 +34,11 @@ import java.util.Locale;
  *       voltage, so it does not matter how charged the battery is.</li>
  *   <li><b>Shot points:</b> Y toggles the flywheel at the calibration speed, dpad up/down
  *       changes it by {@link #RPM_STEP}. Hold the right trigger to aim, the right bumper to
- *       collect (left ejects), A to feed a shot (transfer and intake together). When shots
- *       score, X records {@code {distance, rpm}} — it needs the CELL in view this cycle, not
- *       a held distance.</li>
+ *       collect (left ejects), A to feed a shot — the same feed as TeleOp: it waits until
+ *       the flywheel has held within {@code Outtake.AT_SPEED_TOLERANCE_RPM} of the speed for
+ *       {@code ShootingRoutines.GATE_SETTLE_MS}, then opens the out gate and runs the transfer
+ *       and intake (the status line shows what it is waiting on). When shots score, X records
+ *       {@code {distance, rpm}} — it needs the CELL in view this cycle, not a held distance.</li>
  * </ul>
  * Recorded points are shown sorted, as Java to paste into {@link Outtake#SHOT_POINTS}, and
  * written to the robot log ({@code adb logcat -s RobotCore | grep SHOT_POINT}).
@@ -44,9 +46,6 @@ import java.util.Locale;
 @Configurable
 @TeleOp(name = "Calibrate: Flywheel and Shots", group = "BIOBUZZ Test")
 public class ShotCalibration extends LinearOpMode {
-
-    /** Where the calibration speed starts. */
-    public static double START_RPM = 3000;
 
     /** Dpad up/down step. */
     public static double RPM_STEP = 50;
@@ -62,9 +61,9 @@ public class ShotCalibration extends LinearOpMode {
 
         Robot robot = Robot.fromHardwareMap(hardwareMap)
                 .withTelemetry(PanelsTelemetry.INSTANCE.getTelemetry(), telemetry);
-        robot.withStatus(() -> status(robot));
+        robot.withStatus(() -> status(robot, gamepad1.a));
         robot.follower.setPose(Pose.zero());
-        calibrationRpm = START_RPM;
+        calibrationRpm = Outtake.TARGET_RPM;   // start from the speed the robot shoots at
 
         Command driverControl = robot.drive.teleopDrive(
                 () -> -gamepad1.left_stick_y,
@@ -126,7 +125,7 @@ public class ShotCalibration extends LinearOpMode {
         RobotLog.ii("SHOT_POINT", "{%.1f, %.0f},", d, calibrationRpm);
     }
 
-    private String status(Robot robot) {
+    private String status(Robot robot, boolean feeding) {
         StringBuilder s = new StringBuilder();
         if (alliance == null) {
             s.append("alliance: NOT SET (X blue, B red) — no distance, no aim\n");
@@ -142,6 +141,15 @@ public class ShotCalibration extends LinearOpMode {
         }
         s.append(String.format(Locale.US, "calibration speed: %.0f rpm (dpad up/down)\n",
                 calibrationRpm));
+        if (feeding) {
+            s.append(robot.outGate.isOpen() ? "A: gate OPEN — feeding\n"
+                    : robot.outtake.readyToFeed() ? "A: at speed, settling before the gate opens\n"
+                    : !robot.outtake.running() ? "A: waiting — flywheel off (Y)\n"
+                    : robot.outtake.targetRpm() == 0 ? "A: waiting — open loop, spinning up\n"
+                    : String.format(Locale.US, "A: waiting — flywheel %.0f rpm, needs %.0f ± %.0f\n",
+                            robot.outtake.rpm(), robot.outtake.targetRpm(),
+                            Outtake.AT_SPEED_TOLERANCE_RPM));
+        }
         double rpm = robot.outtake.rpm();
         double volts = robot.battery.volts();
         // Free speed scales with voltage: rpm at 12 V = measured rpm × 12 / measured volts.

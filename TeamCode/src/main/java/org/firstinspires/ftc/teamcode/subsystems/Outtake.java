@@ -105,11 +105,10 @@ public class Outtake implements Subsystem {
 
     /**
      * Feedforward, power per rpm at {@link Battery#NOMINAL_VOLTS}: 1 / the free speed at power 1
-     * and 12 V ({@code ShotCalibration} does the conversion). <b>Estimated, not measured:</b>
-     * after the redesign, KV = 1/5000 settled ~400 rpm under a 3000 target, which with this
-     * {@link #KP} means about 4000 rpm per unit of power.
+     * and 12 V ({@code ShotCalibration} does the conversion). Measured on the plated robot with
+     * {@code ShotCalibration}: 4350 rpm per unit of power.
      */
-    public static double KV = 1.0 / 4000;
+    public static double KV = 1.0 / 4350;
 
     /** Proportional, power per rpm of error. Untuned starting point. */
     public static double KP = 0.0005;
