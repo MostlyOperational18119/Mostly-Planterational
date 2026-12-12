@@ -23,6 +23,8 @@ public abstract class AutoMenuBase extends AutoBase {
 
     private int selected;
     private AutoPaths audience, scoring;
+    /** The planner's latest decision, or null. */
+    private String plan;
 
     /** The menu, in order; the first is the default. */
     abstract List<AutoOption> options();
@@ -47,12 +49,16 @@ public abstract class AutoMenuBase extends AutoBase {
     protected Command buildRoutine(Robot robot, Consumer<Boolean> onDecided) {
         AutoOption option = options().get(selected);
         AutoPaths paths = option.side == AutoPaths.Side.AUDIENCE ? audience : scoring;
-        return option.routine.build(robot, alliance(), target(), paths, onDecided);
+        // Each option's frame: the planner's is the field's, so the pose is set only now.
+        robot.follower.setPose(option.startPose());
+        return option.build(robot, alliance(), target(), paths, AUTO_DEADLINE_MS, onDecided,
+                p -> plan = p);
     }
 
     @Override
     protected String header() {
-        return started() ? "auto: " + options().get(selected).label : menu();
+        return started() ? "auto: " + options().get(selected).label
+                + (plan == null ? "" : "\nplan: " + plan) : menu();
     }
 
     /** The options, one per line, marking the selected one. */

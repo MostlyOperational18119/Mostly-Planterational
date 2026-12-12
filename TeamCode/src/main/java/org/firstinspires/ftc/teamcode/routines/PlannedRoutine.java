@@ -1,0 +1,254 @@
+package org.firstinspires.ftc.teamcode.routines;
+
+import com.bylazar.configurables.annotations.Configurable;
+import com.pedropathing.api.Paths;
+import com.pedropathing.ivy.Command;
+import com.pedropathing.ivy.behaviors.EndCondition;
+import com.pedropathing.ivy.commands.Commands;
+import com.pedropathing.ivy.groups.Groups;
+import com.pedropathing.utils.Angle;
+import com.pedropathing.math.Pose;
+import com.pedropathing.paths.Path;
+import com.pedropathing.paths.interpolator.Interpolator;
+
+import org.firstinspires.ftc.teamcode.Robot;
+import org.firstinspires.ftc.teamcode.field.Alliance;
+import org.firstinspires.ftc.teamcode.field.Cell;
+import org.firstinspires.ftc.teamcode.field.FieldMap;
+import org.firstinspires.ftc.teamcode.field.GameRules;
+import org.firstinspires.ftc.teamcode.field.Router;
+import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
+import org.firstinspires.ftc.teamcode.util.Timeouts;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * Carries out {@link Planner}'s decisions: one command that asks the planner what to do, runs
+ * that step to its end, updates what it knows, and asks again, until it has parked.
+ *
+ * <p>Each step's path is built when the step is decided, from {@link Router}'s legs — a handful
+ * of straight lines, so building one costs far less than a loop period. This is the one
+ * exception to rule 6 (paths at init): paths are built at <em>decision points</em>, never per
+ * loop.
+ *
+ * <p>What it knows between steps:
+ * <ul>
+ *   <li><b>The up CELL</b>: read from vision every cycle; whenever one is seen it is believed
+ *       until the next shot, which may tip the HIVE.
+ *   <li><b>What it holds</b>: the preload, plus each pickup's expected count, zero after a
+ *       shot. Nothing on the robot counts pieces yet.
+ * </ul>
+ * Declares every mechanism as a requirement, so in TeleOp scheduling it would suspend driver
+ * control, as any routine should.
+ */
+@Configurable
+public final class PlannedRoutine {
+
+    /**
+     * A drive's timeout, as a multiple of its estimated time, plus {@link #DRIVE_SLACK_MS}.
+     * Generous: a drive cut short is replanned from wherever it stopped.
+     */
+    public static double DRIVE_TIMEOUT_FACTOR = 1.5;
+    public static double DRIVE_SLACK_MS = 1000;
+
+    /** Where along a drive the robot may start turning (fraction of its length): not at a wall. */
+    public static double TURN_FROM = 0.15;
+    /** ...and by when the turn is done, so it arrives already facing the goal. */
+    public static double TURN_TO = 0.8;
+
+    /** No more decisions than this, in case a step keeps ending without progress. */
+    public static int MAX_STEPS = 12;
+
+    private final Robot r;
+    private final Alliance alliance;
+    private final double deadlineMs;
+    private final Consumer<Boolean> onDecided;
+    private final Planner.Situation situation = new Planner.Situation();
+
+    private long startNanos;
+    private Planner.Plan plan;
+    private Command step;
+    private int steps;
+    private boolean finished;
+    /** Set by the shot's decision, read when the shot step ends. */
+    private Boolean shot;
+
+    private PlannedRoutine(Robot r, Alliance alliance, double deadlineMs,
+                           Consumer<Boolean> onDecided) {
+        this.r = r;
+        this.alliance = alliance;
+        this.deadlineMs = deadlineMs;
+        this.onDecided = onDecided;
+    }
+
+    /**
+     * The planner's routine for {@code alliance}, which must be done by {@code deadlineMs} after
+     * it starts. The follower's pose must already be in the field's alliance frame
+     * ({@link FieldMap.Start#pose()}).
+     *
+     * @param onDecided told at each shot whether it will shoot, as the fixed autos do
+     * @param onPlan    told each decision, for the status line
+     */
+    public static Command build(Robot r, Alliance alliance, double deadlineMs,
+                                Consumer<Boolean> onDecided, Consumer<String> onPlan) {
+        PlannedRoutine p = new PlannedRoutine(r, alliance, deadlineMs, onDecided);
+        return Command.build()
+                .setStart(() -> {
+                    p.startNanos = System.nanoTime();
+                    p.next(onPlan);
+                })
+                .setExecute(() -> p.execute(onPlan))
+                .setDone(() -> p.finished)
+                .setEnd(end -> {
+                    if (p.step != null) p.step.end(end);
+                })
+                .requiring(r.drive, r.intake, r.transfer, r.outtake, r.outGate);
+    }
+
+    private void execute(Consumer<String> onPlan) {
+        see();
+        if (finished) return;
+        if (!step.done()) {
+            step.execute();
+            return;
+        }
+        step.end(EndCondition.NATURALLY);
+        learn();
+        if (plan.kind == Planner.Kind.PARK || ++steps >= MAX_STEPS) {
+            finished = true;
+            return;
+        }
+        next(onPlan);
+    }
+
+    /** Updates the situation with how the step just finished went. */
+    private void learn() {
+        switch (plan.kind) {
+            case SHOOT:
+                if (Boolean.TRUE.equals(shot)) {
+                    situation.held = 0;
+                    situation.up = null;                    // the shot may have tipped it
+                    situation.likely = plan.spot.cell == Cell.Side.AUDIENCE
+                            ? Cell.Side.FAR : Cell.Side.AUDIENCE;
+                    situation.notUp.clear();
+                } else {
+                    situation.notUp.add(plan.spot.cell);
+                    if (situation.up == plan.spot.cell) situation.up = null;
+                }
+                shot = null;
+                break;
+            case COLLECT:
+                situation.held = Math.min(GameRules.MAX_POSSESSION,
+                        situation.held + plan.pickup.expected);
+                situation.pickups.remove(plan.pickup);
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** Believes whichever CELL vision sees up, until the next shot. */
+    private void see() {
+        Cell seen = r.vision.upCell(alliance);
+        if (seen != null) situation.up = seen.side;
+    }
+
+    private void next(Consumer<String> onPlan) {
+        see();
+        situation.pose = r.drive.pose();
+        situation.elapsedMs = (System.nanoTime() - startNanos) / 1e6;
+        situation.deadlineMs = deadlineMs;
+        plan = Planner.decide(situation);
+        onPlan.accept(String.format("%.1fs: %s", situation.elapsedMs / 1000, plan));
+        step = commandFor(plan);
+        step.start();
+    }
+
+    private Command commandFor(Planner.Plan p) {
+        Command drive = Timeouts.limit(r.drive.follow(path(p.route)),
+                Planner.driveMs(p.route) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS);
+        switch (p.kind) {
+            case SHOOT:
+                return Groups.sequential(drive,
+                        ShootingRoutines.shootIfUp(r, alliance, Cell.of(alliance, p.spot.cell),
+                                ShootingRoutines.FIELD_SHOOT_SETTLE_MS,
+                                Planner.feedMs(situation.held), will -> {
+                                    shot = will;
+                                    onDecided.accept(will);
+                                }));
+            case COLLECT:
+                FieldMap.Pickup pickup = p.pickup;
+                Path along = Paths.line(pickup.from, pickup.to).constant(pickup.from)
+                        // In in/s; maxPathSpeed, by contrast, is a fraction of top speed.
+                        .with(Constants.foresightConfig.maxVelocityConstraint
+                                .at(pickup.speedInPerS));
+                double alongMs = Planner.collectMs(pickup);
+                return Groups.sequential(
+                        drive,
+                        pickup.flower ? r.intake.setFlower() : Commands.instant(() -> {}),
+                        Groups.deadline(
+                                Groups.sequential(
+                                        Timeouts.limit(r.drive.follow(along),
+                                                alongMs * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS),
+                                        Commands.waitMs(ShootingRoutines.FIELD_COLLECT_DWELL_MS)),
+                                r.intake.collect()),
+                        pickup.flower ? r.intake.setWall() : Commands.instant(() -> {}));
+            default:
+                return drive;
+        }
+    }
+
+    /**
+     * One path along the route's legs. Never turns near a wall: if the start or goal is too
+     * close to one for the robot to turn there (its corners reach {@link FieldMap#robotRadius()}),
+     * the first leg backs straight out to where it can and the last arrives straight. Between,
+     * the heading turns from the start's to the goal's over {@link #TURN_FROM}–{@link #TURN_TO}
+     * of the length, so the robot arrives facing where it needs to.
+     */
+    static Path path(Router.Route route) {
+        List<Pose> pts = new ArrayList<>(route.points);
+        Pose from = pts.get(0), to = pts.get(pts.size() - 1);
+        Pose out = inside(from), in = inside(to);
+        if (out.distance(from) > 0.5) pts.add(1, out);
+        if (in.distance(to) > 0.5) pts.add(pts.size() - 1, in);
+
+        double total = 0;
+        double[] at = new double[pts.size()];
+        for (int i = 1; i < pts.size(); i++) at[i] = total += pts.get(i).distance(pts.get(i - 1));
+        // The turn happens between these distances along the route, clear of both walls.
+        double turnFrom = Math.max(TURN_FROM * total, out.distance(from) > 0.5 ? at[1] : 0);
+        double turnTo = Math.min(TURN_TO * total,
+                in.distance(to) > 0.5 ? at[pts.size() - 2] : total);
+        if (turnTo < turnFrom) turnTo = turnFrom;
+        double turn = Angle.normalizeSigned(to.heading() - from.heading());
+
+        List<Path> legs = new ArrayList<>();
+        for (int i = 1; i < pts.size(); i++) {
+            double h0 = from.heading() + turn * fraction(at[i - 1], turnFrom, turnTo);
+            double h1 = from.heading() + turn * fraction(at[i], turnFrom, turnTo);
+            if (pts.get(i).distance(pts.get(i - 1)) < 1e-6) continue;
+            legs.add(Paths.line(pts.get(i - 1), pts.get(i)).heading(Interpolator.linear(h0, h1)));
+        }
+        if (legs.isEmpty()) {
+            // Already there: a zero-length path cannot be followed, so a tiny one holds it.
+            Pose nudge = new Pose(to.x() + 0.01, to.y(), to.heading());
+            legs.add(Paths.line(to, nudge).constant(to));
+        }
+        return legs.size() == 1 ? legs.get(0) : Paths.path(legs.toArray(new Path[0]));
+    }
+
+    private static double fraction(double d, double from, double to) {
+        if (to - from < 1e-9) return d >= to ? 1 : 0;
+        return Math.max(0, Math.min(1, (d - from) / (to - from)));
+    }
+
+    /** {@code p} moved straight in from any wall it is too close to turn at. */
+    private static Pose inside(Pose p) {
+        double m = FieldMap.robotRadius() + 0.5;
+        double x = Math.max(m, Math.min(FieldMap.FIELD_IN - m, p.x()));
+        double y = Math.max(m, Math.min(FieldMap.FIELD_IN - m, p.y()));
+        return new Pose(x, y, p.heading());
+    }
+}

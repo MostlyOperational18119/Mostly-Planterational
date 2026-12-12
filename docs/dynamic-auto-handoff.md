@@ -1,0 +1,76 @@
+# Dynamic auto: handoff notes
+
+Branch `feat/dynamic-auto`, started 2026-12-12 from `master` (after the plated bring-up, #17).
+Why it was done this way, and the options turned down, are in the team notebook:
+`Mostly-Noterational/decisions/2026-12-12-autonomous-planner-over-field-map.md`.
+
+## What it is
+
+The old autos are fixed routes: lists of offsets from one assumed start pose, sized for an
+18 in robot. They broke whenever the start or the robot changed. The planner instead knows
+where things are on the field, and decides at each step what to do next.
+
+| File | Job |
+|---|---|
+| `field/FieldMap.java` | The field in the **alliance frame**: x = inches from the back wall, y = 144 − inches from the alliance wall. It is one map for both alliances, because blue's field is red's turned 180°. It holds both HIVES as keep-outs, the LOADING ZONE, the two starts, a shooting spot for each CELL, the pickups (back-wall line and flower), the park spot and the robot's size. |
+| `field/GameRules.java` | The rules the decisions check: the 30 s clock, possession limit 4, preload 3, PARK. It also lists rules not yet encoded, which a TeleOp planner will need. |
+| `field/Router.java` | The shortest route round both HIVES, grown by the robot's radius + 2 in, so the robot can turn anywhere on the way. It doesn't use the gap under the HIVE. |
+| `routines/Planner.java` | A pure decision function. **Shoot** if it holds pollen and can reach a spot for a CELL that may be up, shoot and still park. Otherwise **collect** at the cheapest pickup it has room for, if it can then shoot that and park. Otherwise **park**. |
+| `routines/PlannedRoutine.java` | The Ivy command that carries out the plan. It asks the planner, runs that step, updates what it knows (the up CELL from vision, pieces held), and asks again. It builds each path when it decides (CLAUDE.md rule 6's one exception), and never turns within a robot radius of a wall. |
+| `auto/AutoOption`, `AutoMenus`, `AutoMenuBase` | Two **Planner** options at the end of both menus, one for each start. The follower's pose is set in `FieldMap`'s frame at START. The fixed autos are unchanged and still the defaults. |
+
+Where to place the robot for each start, drawn to scale:
+<https://claude.ai/artifact/Tnssv2UYapb7BKMDRWRiQM> (private until it is shared with you). In short:
+
+- **Audience start:** back against the back wall (red: audience/GARDEN end), centre 60 in
+  from the alliance wall, shooter facing the HIVE.
+- **Scoring corner:** far corner by the LOADING ZONE, side against the alliance wall, shooter
+  against the far wall.
+
+## Status
+
+- **Tests:** 205 pass. They cover the map, the router and the planner's decisions (tier 1),
+  and a full planned run on the simulated robot that parks without touching a HIVE (tier 2).
+- **Never driven on the robot.**
+
+## First things to do on the robot
+
+1. **Run each Planner option once**, everyone off the field. The Driver Station's header
+   shows each decision and why, for example `plan: 8.2s: COLLECT at flower (room for 3, …)`.
+   Check:
+   - it goes round the HIVES, not under them;
+   - it arrives facing the CELL it is about to shoot;
+   - it ends inside the LOADING ZONE.
+2. **Measure the timings it plans with.** Its choices are only as good as these. With the
+   placeholder feeds it picks the flower; with 2.5–3 s feeds it picks the back-wall line.
+   - `ShootingRoutines.PRELOAD_FEED_MS` (5000) and `FIELD_FEED_MS` (6500): how long feeding
+     3 or 4 pollen really takes. The feed always runs for the whole time, so too long wastes it.
+   - `Planner.DRIVE_IN_PER_S` (30): the average speed over a route, starts and stops included.
+   - `Planner.AIM_ALLOWANCE_MS` (1500): aiming, ranging and spin-up before a feed.
+3. **Check the field positions** (`FieldMap`, Panels-editable). They come from the manual's
+   drawings, not a real field:
+   - the HIVE's far edge (72 in from the alliance wall, a guess);
+   - the shooting spots (back 12 and back 120, both 60 in from the alliance wall);
+   - the flower pickup;
+   - `FLOWER_EXPECTED` (3), a guess at how many pollen a flower gives.
+
+## Known limits
+
+- **Pieces held are an estimate.** Nothing counts them. It assumes the preload, plus each
+  pickup's expected count, and zero after a shot.
+- **The far CELL may be shot twice.** If the CELL that should be up after a shot can't be
+  reached in time, the planner may go back to the one it just shot. It only shoots if that
+  CELL reads up on arrival.
+- **The follower ends a little short of the final heading** in the sim (about 12° on a 180°
+  turn). Aiming takes the rest before any shot.
+- **The fixed autos' starts** are 1–2 in off `FieldMap`'s: they assumed an 18 in robot.
+
+## Next steps
+
+- After Meet 2, the mirror camera: collect from its ball map (`feat/mirror-pipeline`:
+  `BallMap`, `CollectRoutines`) instead of preset pickups, and treat tracked robots as
+  keep-outs in `Router`.
+- A TeleOp planner. First encode the rules `GameRules` lists as not yet checked: endgame
+  length, own-alliance nectar only, what counts as possession, contact penalties. Then keep
+  the rule that any stick input hands control back to the driver.
+- Once a planner option has been driven, make it the menu default.
