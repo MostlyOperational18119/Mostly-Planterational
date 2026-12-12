@@ -497,6 +497,30 @@ public class ShootingRoutinesTest {
     }
 
     @Test
+    public void tooCloseInAutoItShootsFromWhereItIsWithoutBackingUp() {
+        Outtake.SPIN_UP_MS = 0;
+        sim.camera.online = true;
+        // 12 in inside range, straight ahead: TeleOp would back up; autonomous must not, since
+        // a wall is behind the robot at every autonomous shooting spot.
+        double tx = RangeController.SHOT_DISTANCE_IN - 12;
+        Command routine = ShootingRoutines.rangeAndShoot(sim.robot, Alliance.RED, 100);
+        see(tx, 0);
+        sim.cycle();
+        routine.schedule();
+
+        long start = System.nanoTime(), deadline = start + 3_000_000_000L;
+        while (!sim.robot.transfer.running() && System.nanoTime() < deadline) {
+            see(tx, 0);
+            sim.cycle();
+            assertTrue("backed up to " + sim.pose().x(), sim.pose().x() > -0.5);
+        }
+        assertTrue("never fed", sim.robot.transfer.running());
+        double waitedMs = (System.nanoTime() - start) / 1e6;
+        assertTrue("waited out the range timeout (" + waitedMs + " ms)",
+                waitedMs < ShootingRoutines.RANGE_TIMEOUT_MS / 2);
+    }
+
+    @Test
     public void parksWithoutShootingWhenTheTargetCellIsDown() {
         ShootingRoutines.DECIDE_TIMEOUT_MS = 200;
         sim.camera.online = true;

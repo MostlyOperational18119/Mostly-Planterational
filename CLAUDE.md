@@ -138,7 +138,9 @@ architecture doc's implementation order (§10) has code; what is left needs the 
   TeleOp status line's `shoot (Y): waiting on …` names whichever condition is blocking.
   Lateral tolerance (±12 in, per the team) is left to the driver's strafe. X is a manual
   flywheel+transfer toggle for when vision is unusable. Known limit: pollen bounces out at
-  the fixed hood angle — mechanical, not code.
+  the fixed hood angle — mechanical, not code. Autonomous ranging (`rangeAndShoot`) only
+  drives forward: every auto shooting spot has a wall just behind, and backing up rammed it.
+  Closer than range counts as in range there, so it shoots from where it is.
 - **Step 7:** the latency correction is live now the Pinpoint is in, but untested on the
   robot; once it is, `AimController`'s gains can go up.
   `Robot.LATENCY_CORRECTION` (Panels) switches it off to rule it in or out. Aiming has

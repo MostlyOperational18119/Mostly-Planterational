@@ -541,6 +541,11 @@ public final class ShootingRoutines {
      * {@link RangeController#SHOT_DISTANCE_IN} on the live vision distance, then feeds for
      * {@code feedMs} once aimed, in range and spun up — or after {@link #RANGE_TIMEOUT_MS}
      * regardless. With the CELL out of view the robot sits still. Finishes when the feed does.
+     *
+     * <p>Unlike TeleOp, it never backs up: every autonomous shooting spot has a wall close
+     * behind the robot (the audience start is against it; the scoring side's spot is ~3 in off
+     * it), and backing up drove the robot into the wall, where it pushed through the whole shot.
+     * So a robot closer than range counts as in range and shoots from where it is.
      */
     public static Command rangeAndShoot(Robot r, Alliance alliance, double feedMs) {
         return rangeAndShoot(r, alliance, 0, feedMs);
@@ -555,7 +560,7 @@ public final class ShootingRoutines {
         DoubleSupplier aimError = () -> r.aimError(alliance);
         return Groups.deadline(
                 Groups.sequential(
-                        Timeouts.limit(Commands.waitUntil(() -> readyToShoot(r, alliance)),
+                        Timeouts.limit(Commands.waitUntil(() -> autoReadyToShoot(r, alliance)),
                                 RANGE_TIMEOUT_MS),
                         Commands.waitMs(settleMs),
                         Timeouts.limit(feed(r, AUTO_INTAKE_POWER), feedMs)
@@ -564,9 +569,18 @@ public final class ShootingRoutines {
                 r.drive.aimedTeleopDrive(() -> {
                     double f = RangeController.forward(r.vision.targetDistance(alliance),
                             aimError.getAsDouble());
-                    return Double.isNaN(f) ? 0 : f;
+                    return Double.isNaN(f) ? 0 : Math.max(0, f);   // forward only, never back
                 }, () -> 0, () -> 0, aimError)
         );
+    }
+
+    /** {@link #readyToShoot} for {@link #rangeAndShoot}: closer than range also counts. */
+    static boolean autoReadyToShoot(Robot r, Alliance alliance) {
+        double distance = r.vision.targetDistance(alliance);
+        return aimedToShoot(r.aimError(alliance))
+                && (RangeController.inRange(distance)
+                        || distance < RangeController.SHOT_DISTANCE_IN)   // false for NaN
+                && r.outtake.readyToFeed();
     }
 
     /** Aimed, in range and the flywheel ready — what {@link #teleopShoot} waits for. */
