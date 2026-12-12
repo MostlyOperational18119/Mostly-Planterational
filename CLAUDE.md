@@ -73,13 +73,22 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     (RED_FAR / BLUE_AUDIENCE) if up, park (driveToHiveThenWaitThenShoot)
 │                     BlueAutoMenu — "Blue: Auto Menu": picks a preset auto in init (dpad
 │                     up/down), each an Option naming its side and routine;
-│                     RedAutoMenu likewise. Both offer Preload + Field (AutoMenus)
+│                     RedAutoMenu likewise. Both offer Preload + Field (AutoMenus) and
+│                     "2 tip" (ShootingRoutines.twoTipWithFlower): Preload + Field's two
+│                     shots, then turn at the far-end spot, ramp down (setFlower), collect
+│                     from the flower (far wall, 48 in from the alliance wall), back off, turn, shoot
+│                     the CELL in front again if still up (never chases the far one: ranging
+│                     on it drives into the HIVE), park. FLOWER_* positions are placeholders
 │                     AutoPaths.java — every auto's Paths, from the manual's field drawings;
 │                     audience and scoring sides have their own start, approach and park,
 │                     each set shared by both alliances (the field is 180° symmetric)
 └── teleop/           DriveTeleOp.java — driver control on the loop contract; hold Y to shoot
                       ShotCalibration.java — measures the flywheel, records SHOT_POINTS
+                      IntakeServoCalibration.java — tunes intake and ramp presets on the robot
                       DriveMotorTest.java — one drive motor at a time (disabled)
+                      HeadingTest.java — "Test: Heading": Pinpoint heading sign vs the turn
+                      command (a mismatch makes heading control spin), and straight-line drift
+                      HardwareCheck.java — inventory and one-device testing for a new robot
 
 TeamCode/src/test/java/org/firstinspires/ftc/teamcode/
 ├── sim/              SimRobot (real Robot + Follower over fakes), SimDrivetrain,
@@ -106,10 +115,10 @@ architecture doc's implementation order (§10) has code; what is left needs the 
   speed is chosen by distance: `Outtake.spinFor` looks up `SHOT_POINTS` (a measured
   distance→rpm table, interpolated, ends held) with the Limelight's distance to the up CELL
   (`Robot.shotDistance`, last sighting held while out of view). `SHOT_POINTS` is still empty,
-  so in practice it runs **closed loop at a fixed `TARGET_RPM = 3000`**. After the redesign
-  `KV = 1/5000` settled ~400 rpm under target at every speed, so `KV` is now `1/3250` (estimated
-  from that, not measured) and the controller has an integral term (`KI`, active within
-  `INTEGRAL_ZONE_RPM`) to remove what is left; feeding waits for ±`AT_SPEED_TOLERANCE_RPM`.
+  so in practice it runs **closed loop at a fixed `TARGET_RPM = 2450`**. `KV = 1/4350` is
+  measured on the plated robot (`ShotCalibration`'s free-speed test), and the controller has an
+  integral term (`KI`, active within `INTEGRAL_ZONE_RPM`) to remove what is left; feeding waits
+  for ±`AT_SPEED_TOLERANCE_RPM`, held for `ShootingRoutines.GATE_SETTLE_MS`, before the out gate opens.
   `TICKS_PER_REV = 28`, `KP` and `KI` are still unverified/untuned. Its output is
   voltage compensated (× 12 V ÷ `Battery.volts()`), because intake current sagged the battery
   enough to drop shots; `SPIN_POWER`/`KV`/`KP` are therefore "at 12 V". The
@@ -129,9 +138,15 @@ architecture doc's implementation order (§10) has code; what is left needs the 
   TeleOp status line's `shoot (Y): waiting on …` names whichever condition is blocking.
   Lateral tolerance (±12 in, per the team) is left to the driver's strafe. X is a manual
   flywheel+transfer toggle for when vision is unusable. Known limit: pollen bounces out at
-  the fixed hood angle — mechanical, not code.
+  the fixed hood angle — mechanical, not code. Autonomous ranging (`rangeAndShoot`) only
+  drives forward: every auto shooting spot has a wall just behind, and backing up rammed it.
+  Closer than range counts as in range there, so it shoots from where it is.
 - **Step 7:** the latency correction is live now the Pinpoint is in, but untested on the
   robot; once it is, `AimController`'s gains can go up.
+  `Robot.LATENCY_CORRECTION` (Panels) switches it off to rule it in or out. Aiming has
+  hysteresis (`AimController.Settle`): once inside `TOLERANCE` (1.5°) it holds still until the
+  error passes `REAIM` (3°, = the shot's tolerance) — without it the robot wiggled left and
+  right at the start of autonomous, hunting across the deadband's edge.
 
 ## Libraries
 

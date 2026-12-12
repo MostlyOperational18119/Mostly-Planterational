@@ -1,7 +1,10 @@
 package org.firstinspires.ftc.teamcode.pedroPathing.procedures;
 
-// Copied unchanged from Pedro-Pathing/Quickstart @ b75637b (TeamCode/.../pedro/procedures).
-// Update by re-copying from upstream, not by editing here.
+// Copied from Pedro-Pathing/Quickstart @ b75637b (TeamCode/.../pedro/procedures).
+// Update by re-copying from upstream, not by editing here. One local change: the six
+// velocity/deceleration loops also check isStopRequested(). Upstream they ignore Stop, so a
+// run that never reaches its target drives on until the SDK gives up and restarts the Robot
+// Controller app, dropping the Wi-Fi and the AutoTune server with it. Keep this on re-copy.
 
 import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.drivetrain.Drivetrain;
@@ -160,7 +163,7 @@ class ForwardVelocity extends TuningOpMode<Double> {
         localizer.setPose(Pose.zero());
         localizer.update();
 
-        while (!end) {
+        while (!end && !isStopRequested()) {
             localizer.update();
             if (Math.abs(localizer.pose().x()) > distance) {
                 end = true;
@@ -218,7 +221,7 @@ class StrafeVelocity extends TuningOpMode<Double> {
         localizer.setPose(Pose.zero());
         localizer.update();
 
-        while (!end) {
+        while (!end && !isStopRequested()) {
             localizer.update();
             if (Math.abs(localizer.pose().y()) > distance) {
                 end = true;
@@ -281,7 +284,7 @@ class ForwardDeceleration extends TuningOpMode<Double> {
 
         drivetrain.drive(power, false);
 
-        while (!stopping) {
+        while (!stopping && !isStopRequested()) {
             localizer.update();
             double currentVelocity = localizer.twist().toVector2D().x();
             if (Math.abs(currentVelocity) > velocity) {
@@ -297,7 +300,7 @@ class ForwardDeceleration extends TuningOpMode<Double> {
 
         boolean end = false;
 
-        while (!end) {
+        while (!end && !isStopRequested()) {
             localizer.update();
             drivetrain.stop(false);
             double currentVelocity = localizer.twist().toVector2D().x();
@@ -375,7 +378,7 @@ class StrafeDeceleration extends TuningOpMode<Double> {
 
         drivetrain.drive(power, false);
 
-        while (!stopping) {
+        while (!stopping && !isStopRequested()) {
             localizer.update();
             double currentVelocity = localizer.twist().toVector2D().y();
             if (Math.abs(currentVelocity) > velocity) {
@@ -391,7 +394,7 @@ class StrafeDeceleration extends TuningOpMode<Double> {
 
         boolean end = false;
 
-        while (!end) {
+        while (!end && !isStopRequested()) {
             drivetrain.stop(false);
             localizer.update();
             double currentVelocity = localizer.twist().toVector2D().y();

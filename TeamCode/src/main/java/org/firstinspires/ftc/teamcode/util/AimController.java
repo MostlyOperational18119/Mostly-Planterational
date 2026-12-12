@@ -34,6 +34,16 @@ public final class AimController {
     /** Inside this the robot counts as aimed and stops turning. */
     public static double TOLERANCE = Math.toRadians(1.5);
 
+    /**
+     * Once aimed, how far the error must grow before the robot turns again ({@link Settle}).
+     * Wider than {@link #TOLERANCE} so the robot does not hunt across its edge: just outside
+     * it, {@link #KS}'s kick plus the vision lag carried the robot past the other edge, and
+     * it wiggled left and right at the start of autonomous instead of settling. Equal to
+     * {@code ShootingRoutines.SHOOT_AIM_TOLERANCE_DEG}, so a robot resting anywhere inside it
+     * still feeds.
+     */
+    public static double REAIM = Math.toRadians(3);
+
     /** Where the launcher points relative to robot forward, radians, CCW positive.
      *  0 = shoots forward, π = shoots backward. CAD: forward. */
     public static double LAUNCH_DIRECTION = 0;
@@ -68,5 +78,28 @@ public final class AimController {
 
     public static boolean onTarget(double error) {
         return Math.abs(error) < TOLERANCE;
+    }
+
+    /**
+     * {@link #turn} with hysteresis, for one aiming run: it turns until the error is inside
+     * {@link #TOLERANCE}, then holds still until the error passes {@link #REAIM}. One per
+     * command; {@link #reset} when it starts. A lost target (NaN) also resets it.
+     */
+    public static final class Settle {
+        private boolean settled;
+
+        public void reset() {
+            settled = false;
+        }
+
+        public double turn(double error) {
+            if (Double.isNaN(error)) {
+                settled = false;
+                return Double.NaN;
+            }
+            if (settled && Math.abs(error) < REAIM) return 0;
+            settled = onTarget(error);
+            return AimController.turn(error);
+        }
     }
 }

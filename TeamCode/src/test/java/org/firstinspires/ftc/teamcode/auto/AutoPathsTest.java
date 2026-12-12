@@ -376,7 +376,56 @@ public class AutoPathsTest {
     }
 
     @Test
-    public void onlyTheDriveToTheEndPoseIsSpeedLimited() {
+    public void theFlowerLegsRunFromTheSecondShotToTheFlowerAndStayOffTheWalls() {
+        AutoPaths paths = new AutoPaths(AutoPaths.Side.AUDIENCE);
+        double startBack = AutoPaths.PRELOAD_AND_FIELD_BACK_WALL_START;
+        double startSide = AutoPaths.PRELOAD_AND_FIELD_AUDIENCE_WALL_START;
+
+        // It turns to face the flower where it shot, and that turn clears the HIVE and walls.
+        assertEquals(paths.fieldShoot.x(), paths.flowerTurned.x(), 1e-9);
+        assertEquals(paths.fieldShoot.y(), paths.flowerTurned.y(), 1e-9);
+        assertEquals(1, Math.cos(paths.flowerTurned.heading()), 1e-9);
+        for (int deg = 0; deg <= 180; deg += 5) {
+            double[] box = footprint(paths.fieldShoot, Math.toRadians(deg), startBack, startSide);
+            assertFalse("turning at the second shot hits the HIVE at " + deg + " deg",
+                    overlapsTheHive(box));
+            assertTrue("turning at the second shot hits the far wall at " + deg + " deg",
+                    box[1] < FIELD_IN + 1e-6);
+        }
+
+        // Out to the pickup and back, facing the far wall the whole way.
+        assertEquals(AutoPaths.FLOWER_PICKUP_BACK_WALL_IN,
+                paths.toFlower.get(1).x() + startBack, 1e-6);
+        assertEquals(AutoPaths.FLOWER_PICKUP_ALLIANCE_WALL_IN,
+                startSide - paths.toFlower.get(1).y(), 1e-6);
+        assertEquals(paths.flowerTurned.x(), paths.fromFlower.get(1).x(), 1e-6);
+        assertEquals(paths.flowerTurned.y(), paths.fromFlower.get(1).y(), 1e-6);
+        com.pedropathing.paths.Path[] legs = {paths.toFlower, paths.fromFlower};
+        for (int k = 0; k < legs.length; k++) {
+            for (int i = 0; i <= 1000; i++) {
+                double t = i / 1000.0;
+                assertEquals(1, Math.cos(legs[k].heading(t)), 1e-6);
+                double[] box = footprint(legs[k], t, startBack, startSide);
+                String where = String.format("flower leg %d at t=%.3f", k, t);
+                assertFalse("into the HIVE, " + where, overlapsTheHive(box));
+                assertTrue("into the far wall, " + where, box[1] < FIELD_IN + 1e-6);
+                assertTrue("into the alliance wall, " + where, box[2] > -1e-6);
+                assertTrue("into the other side wall, " + where, box[3] < FIELD_IN + 1e-6);
+            }
+        }
+        // Slow to the flower so the intake takes it in; back off at full speed.
+        assertEquals(1, paths.toFlower.modifiers.size());
+        assertTrue(paths.fromFlower.modifiers.isEmpty());
+        double before = Constants.foresightConfig.maxVelocityConstraint.get();
+        paths.toFlower.modifiers.get(0).apply();
+        assertEquals(AutoPaths.FLOWER_COLLECT_SPEED_IN_PER_S,
+                Constants.foresightConfig.maxVelocityConstraint.get(), 0.0);
+        paths.toFlower.modifiers.get(0).revert();
+        assertEquals(before, Constants.foresightConfig.maxVelocityConstraint.get(), 0.0);
+    }
+
+    @Test
+    public void onlyTheCollectingDrivesAreSpeedLimited() {
         AutoPaths paths = new AutoPaths(AutoPaths.Side.AUDIENCE);
         assertEquals(1, paths.toFieldEnd.modifiers.size());
         assertTrue(paths.toFieldShoot.modifiers.isEmpty());

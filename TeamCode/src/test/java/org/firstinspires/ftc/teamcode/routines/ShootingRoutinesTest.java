@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import com.pedropathing.api.Paths;
 import com.pedropathing.math.Pose;
 import com.pedropathing.ivy.Command;
+import com.pedropathing.ivy.groups.Groups;
 
 import org.firstinspires.ftc.teamcode.auto.AutoPaths;
 import org.firstinspires.ftc.teamcode.field.Alliance;
@@ -16,6 +17,7 @@ import org.firstinspires.ftc.teamcode.sim.OuttakeTuning;
 import org.firstinspires.ftc.teamcode.sim.SimRobot;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.subsystems.Outtake;
+import org.firstinspires.ftc.teamcode.subsystems.OutGate;
 import org.firstinspires.ftc.teamcode.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.util.AimController;
 import org.firstinspires.ftc.teamcode.util.RangeController;
@@ -32,6 +34,9 @@ public class ShootingRoutinesTest {
     @Before
     public void setUp() {
         tuning = OuttakeTuning.pinForTests();
+        // Most tests here give a shot only a few hundred ms to feed: no settle wait, so the
+        // transfer starts the moment the flywheel is ready. The gate test sets its own.
+        ShootingRoutines.GATE_SETTLE_MS = 0;
         sim = new SimRobot(new Pose(0, 0, 0));
     }
 
@@ -46,6 +51,7 @@ public class ShootingRoutinesTest {
         ShootingRoutines.PRELOAD_FEED_MS = 5000;
         ShootingRoutines.RANGE_TIMEOUT_MS = 4000;
         ShootingRoutines.AUTO_INTAKE_POWER = 0.8;
+        ShootingRoutines.GATE_SETTLE_MS = 500;
         tuning.restore();
     }
 
@@ -79,9 +85,11 @@ public class ShootingRoutinesTest {
 
         assertTrue("never finished", sim.cycleUntil(() -> !routine.isScheduled(), 2000));
         sim.cycle();
-        assertEquals(0.0, sim.transferMotor.power(), 0.0);
+        assertEquals("the transfer drops back to its idle",
+                Transfer.IDLE_POWER, sim.transferMotor.power(), 0.0);
+        assertEquals(OutGate.CLOSED_POSITION, sim.outGateServo.position(), 0.0);
         assertEquals(0.0, sim.intakeMotor.power(), 0.0);
-        assertEquals(0.0, sim.outtakeMotor.power(), 0.0);
+        assertEquals("back to the idle", Outtake.IDLE_POWER, sim.outtakeMotor.power(), 0.0);
         double heading = sim.pose().heading();
         sim.cycles(20);
         assertEquals("drive must stop turning once released", heading, sim.pose().heading(), 1e-3);
@@ -91,6 +99,9 @@ public class ShootingRoutinesTest {
     public void withNoTargetItStillShootsAfterTheAimTimeout() {
         ShootingRoutines.AIM_TIMEOUT_MS = 300;
         ShootingRoutines.FEED_MS = 200;
+        // The flywheel is ready at once; only the aim is missing. (A flywheel not yet at speed
+        // holds the transfer and the gate back for the whole feed: no shot.)
+        Outtake.SPIN_UP_MS = 0;
         Command routine = ShootingRoutines.aimAndShoot(sim.robot, () -> Double.NaN, () -> Double.NaN);
         routine.schedule();
         long start = System.nanoTime();
@@ -486,6 +497,30 @@ public class ShootingRoutinesTest {
     }
 
     @Test
+    public void tooCloseInAutoItShootsFromWhereItIsWithoutBackingUp() {
+        Outtake.SPIN_UP_MS = 0;
+        sim.camera.online = true;
+        // 12 in inside range, straight ahead: TeleOp would back up; autonomous must not, since
+        // a wall is behind the robot at every autonomous shooting spot.
+        double tx = RangeController.SHOT_DISTANCE_IN - 12;
+        Command routine = ShootingRoutines.rangeAndShoot(sim.robot, Alliance.RED, 100);
+        see(tx, 0);
+        sim.cycle();
+        routine.schedule();
+
+        long start = System.nanoTime(), deadline = start + 3_000_000_000L;
+        while (!sim.robot.transfer.running() && System.nanoTime() < deadline) {
+            see(tx, 0);
+            sim.cycle();
+            assertTrue("backed up to " + sim.pose().x(), sim.pose().x() > -0.5);
+        }
+        assertTrue("never fed", sim.robot.transfer.running());
+        double waitedMs = (System.nanoTime() - start) / 1e6;
+        assertTrue("waited out the range timeout (" + waitedMs + " ms)",
+                waitedMs < ShootingRoutines.RANGE_TIMEOUT_MS / 2);
+    }
+
+    @Test
     public void parksWithoutShootingWhenTheTargetCellIsDown() {
         ShootingRoutines.DECIDE_TIMEOUT_MS = 200;
         sim.camera.online = true;
@@ -527,9 +562,11 @@ public class ShootingRoutinesTest {
 
         shoot.cancel();
         sim.cycle();
-        assertEquals("releasing stops the feed", 0.0, sim.transferMotor.power(), 0.0);
+        assertEquals("releasing drops the transfer to its idle",
+                Transfer.IDLE_POWER, sim.transferMotor.power(), 0.0);
+        assertFalse("releasing closes the gate", sim.robot.outGate.isOpen());
         assertEquals("releasing stops the intake", 0.0, sim.intakeMotor.power(), 0.0);
-        assertEquals(0.0, sim.outtakeMotor.power(), 0.0);
+        assertEquals("back to the idle", Outtake.IDLE_POWER, sim.outtakeMotor.power(), 0.0);
     }
 
     @Test
@@ -554,5 +591,44 @@ public class ShootingRoutinesTest {
         assertTrue(ShootingRoutines.aimedToShoot(stalled));
         assertFalse(ShootingRoutines.aimedToShoot(Math.toRadians(5)));
         assertFalse(ShootingRoutines.aimedToShoot(Double.NaN));
+    }
+
+    @Test
+    public void transferAndGateWaitForTheFlywheelThenStartTogether() {
+        Outtake.SPIN_UP_MS = 100;
+        ShootingRoutines.GATE_SETTLE_MS = 500;
+        assertEquals("closed from construction",
+                OutGate.CLOSED_POSITION, sim.outGateServo.position(), 0.0);
+        // Feed straight away, with the flywheel still at rest.
+        Command launch = Groups.parallel(sim.robot.outtake.spinFor(() -> Double.NaN),
+                ShootingRoutines.feed(sim.robot));
+        launch.schedule();
+        sim.cycle();
+        assertEquals("the transfer idles while the flywheel spins up",
+                Transfer.IDLE_POWER, sim.transferMotor.power(), 0.0);
+        assertFalse(sim.robot.outGate.isOpen());
+
+        assertTrue("flywheel never ready", sim.cycleUntil(sim.robot.outtake::readyToFeed, 3000));
+        long readyAt = System.nanoTime();
+        // Every cycle until the transfer goes to feed speed, the gate must still be shut; the
+        // cycle it does, the gate must open with it.
+        long deadline = readyAt + 3_000_000_000L;
+        while (sim.transferMotor.power() != Transfer.FEED_POWER && System.nanoTime() < deadline) {
+            assertFalse("gate opened before the transfer went to feed speed",
+                    sim.robot.outGate.isOpen());
+            assertEquals(OutGate.CLOSED_POSITION, sim.outGateServo.position(), 0.0);
+            sim.cycle();
+        }
+        assertEquals("transfer never went to feed speed",
+                Transfer.FEED_POWER, sim.transferMotor.power(), 0.0);
+        assertEquals("the gate opens in the same write as the transfer",
+                OutGate.OPEN_POSITION, sim.outGateServo.position(), 0.0);
+        assertTrue("went before the flywheel had settled",
+                System.nanoTime() - readyAt >= (ShootingRoutines.GATE_SETTLE_MS - 20) * 1e6);
+
+        launch.cancel();
+        sim.cycle();
+        assertEquals(OutGate.CLOSED_POSITION, sim.outGateServo.position(), 0.0);
+        assertEquals(Transfer.IDLE_POWER, sim.transferMotor.power(), 0.0);
     }
 }

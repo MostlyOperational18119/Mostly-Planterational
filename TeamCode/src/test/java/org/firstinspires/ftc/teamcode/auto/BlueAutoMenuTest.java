@@ -19,6 +19,7 @@ public class BlueAutoMenuTest {
 
     private double toHive, decide, park;
     private double fieldTurn, fieldCollect, fieldDwell, fieldLeg, fieldSettle, waitBefore;
+    private double flowerTurn, flowerCollect, flowerDwell, flowerReturn, squareUp;
 
     @Before
     public void shortenTheLegs() {
@@ -42,6 +43,16 @@ public class BlueAutoMenuTest {
         ShootingRoutines.FIELD_SHOOT_SETTLE_MS = 100;
         waitBefore = ShootingRoutines.WAIT_BEFORE_SHOOT_MS;
         ShootingRoutines.WAIT_BEFORE_SHOOT_MS = 100;
+        flowerTurn = ShootingRoutines.FLOWER_TURN_TIMEOUT_MS;
+        flowerCollect = ShootingRoutines.FLOWER_COLLECT_TIMEOUT_MS;
+        flowerDwell = ShootingRoutines.FLOWER_COLLECT_DWELL_MS;
+        flowerReturn = ShootingRoutines.FLOWER_RETURN_TIMEOUT_MS;
+        ShootingRoutines.FLOWER_TURN_TIMEOUT_MS = 100;
+        ShootingRoutines.FLOWER_COLLECT_TIMEOUT_MS = 100;
+        ShootingRoutines.FLOWER_COLLECT_DWELL_MS = 100;
+        ShootingRoutines.FLOWER_RETURN_TIMEOUT_MS = 100;
+        squareUp = ShootingRoutines.SQUARE_UP_TIMEOUT_MS;
+        ShootingRoutines.SQUARE_UP_TIMEOUT_MS = 100;
     }
 
     @After
@@ -55,6 +66,11 @@ public class BlueAutoMenuTest {
         ShootingRoutines.FIELD_TO_SHOT_TIMEOUT_MS = fieldLeg;
         ShootingRoutines.FIELD_SHOOT_SETTLE_MS = fieldSettle;
         ShootingRoutines.WAIT_BEFORE_SHOOT_MS = waitBefore;
+        ShootingRoutines.FLOWER_TURN_TIMEOUT_MS = flowerTurn;
+        ShootingRoutines.FLOWER_COLLECT_TIMEOUT_MS = flowerCollect;
+        ShootingRoutines.FLOWER_COLLECT_DWELL_MS = flowerDwell;
+        ShootingRoutines.FLOWER_RETURN_TIMEOUT_MS = flowerReturn;
+        ShootingRoutines.SQUARE_UP_TIMEOUT_MS = squareUp;
     }
 
     @Test

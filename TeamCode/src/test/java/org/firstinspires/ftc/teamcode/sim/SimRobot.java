@@ -10,6 +10,7 @@ import org.firstinspires.ftc.teamcode.Robot;
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 import org.firstinspires.ftc.teamcode.subsystems.Battery;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
+import org.firstinspires.ftc.teamcode.subsystems.OutGate;
 import org.firstinspires.ftc.teamcode.subsystems.Outtake;
 import org.firstinspires.ftc.teamcode.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.subsystems.Vision;
@@ -38,6 +39,7 @@ public final class SimRobot {
     public final FakeServo rampServo = new FakeServo();
     public final FakeMotor transferMotor = new FakeMotor();
     public final FakeMotor outtakeMotor = new FakeMotor();
+    public final FakeServo outGateServo = new FakeServo();
     public final FakeVisionSource camera = new FakeVisionSource();
     /** What the battery reads, volts; set it to simulate sag. */
     public volatile double volts = Battery.NOMINAL_VOLTS;
@@ -52,7 +54,7 @@ public final class SimRobot {
         follower = new Follower(localizer, drivetrain, new Foresight(foresight));
         robot = new Robot(HubManager.NONE, follower, battery, new Intake(intakeMotor.motor, intakeServo.servo, rampServo.servo),
                 new Transfer(transferMotor.motor), new Outtake(outtakeMotor.motor, battery::volts),
-                new Vision(camera));
+                new OutGate(outGateServo.servo), new Vision(camera));
         follower.setPose(start);
         follower.update();                  // as the OpModes do between init and the loop
     }

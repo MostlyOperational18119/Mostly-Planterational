@@ -41,7 +41,13 @@ final class AutoMenus {
                     AutoPaths.Side.AUDIENCE,
                     (r, alliance, target, p, d) -> ShootingRoutines.preloadThenFieldCycle(r,
                             alliance, target, p.fieldTurned, p.toFieldEnd, p.toFieldShoot,
-                            p.fieldShoot, p.toParkFromField, d))));
+                            p.fieldShoot, p.toParkFromField, d)),
+            new AutoOption("Blue Scoring: 2 tip: shoot, collect 4, shoot, flower, shoot, park",
+                    AutoPaths.Side.AUDIENCE,
+                    (r, alliance, target, p, d) -> ShootingRoutines.twoTipWithFlower(r,
+                            alliance, target, p.fieldTurned, p.toFieldEnd, p.toFieldShoot,
+                            p.fieldShoot, p.flowerTurned, p.toFlower, p.fromFlower,
+                            p.toParkFromField, d))));
 
     static final List<AutoOption> RED = Collections.unmodifiableList(Arrays.asList(
             new AutoOption("Red Scoring: move to audience wall, shoot, park",
@@ -63,5 +69,11 @@ final class AutoMenus {
                     AutoPaths.Side.AUDIENCE,
                     (r, alliance, target, p, d) -> ShootingRoutines.preloadThenFieldCycle(r,
                             alliance, target, p.fieldTurned, p.toFieldEnd, p.toFieldShoot,
-                            p.fieldShoot, p.toParkFromField, d))));
+                            p.fieldShoot, p.toParkFromField, d)),
+            new AutoOption("Red Audience: 2 tip: shoot, collect 4, shoot, flower, shoot, park",
+                    AutoPaths.Side.AUDIENCE,
+                    (r, alliance, target, p, d) -> ShootingRoutines.twoTipWithFlower(r,
+                            alliance, target, p.fieldTurned, p.toFieldEnd, p.toFieldShoot,
+                            p.fieldShoot, p.flowerTurned, p.toFlower, p.fromFlower,
+                            p.toParkFromField, d))));
 }

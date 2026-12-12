@@ -13,6 +13,7 @@ import org.firstinspires.ftc.teamcode.sim.FakeServo;
 import org.firstinspires.ftc.teamcode.sim.SimDrivetrain;
 import org.firstinspires.ftc.teamcode.subsystems.Battery;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
+import org.firstinspires.ftc.teamcode.subsystems.OutGate;
 import org.firstinspires.ftc.teamcode.subsystems.Outtake;
 import org.firstinspires.ftc.teamcode.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.subsystems.Vision;
@@ -35,7 +36,7 @@ public class StubLocalizerTest {
         Follower follower = new Follower(new StubLocalizer(), drivetrain, new UntunedAlgorithm());
         robot = new Robot(HubManager.NONE, follower, new Battery(() -> 12.0),
                 new Intake(new FakeMotor().motor, new FakeServo().servo, new FakeServo().servo), new Transfer(new FakeMotor().motor),
-                new Outtake(new FakeMotor().motor, () -> 12.0),
+                new Outtake(new FakeMotor().motor, () -> 12.0), new OutGate(new FakeServo().servo),
                 new Vision(VisionSource.NONE));
         follower.setPose(Pose.zero());
         follower.update();

@@ -13,6 +13,7 @@ import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 import org.firstinspires.ftc.teamcode.subsystems.Battery;
 import org.firstinspires.ftc.teamcode.subsystems.Drive;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
+import org.firstinspires.ftc.teamcode.subsystems.OutGate;
 import org.firstinspires.ftc.teamcode.subsystems.Outtake;
 import org.firstinspires.ftc.teamcode.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.subsystems.Vision;
@@ -71,12 +72,21 @@ public class Robot {
      */
     public static boolean DEBUG_TIMING = false;
 
+    /**
+     * Whether {@link #aimError} corrects vision for the turn since the frame's capture. Live
+     * since the Pinpoint went in, never checked on the robot. A Panels switch so it can be
+     * ruled in or out: if aiming hunts with it on and settles with it off, the correction is
+     * wrong (a capture time off, or the heading's sign), not the gains.
+     */
+    public static boolean LATENCY_CORRECTION = true;
+
     public final Follower follower;
     public final Drive drive;
     public final Battery battery;
     public final Intake intake;
     public final Transfer transfer;
     public final Outtake outtake;
+    public final OutGate outGate;
     public final Vision vision;
 
     private final HubManager hubs;
@@ -100,17 +110,18 @@ public class Robot {
         return new Robot(new LynxHubs(hardwareMap), Constants.createFollower(hardwareMap),
                 battery, Intake.fromHardwareMap(hardwareMap), Transfer.fromHardwareMap(hardwareMap),
                 Outtake.fromHardwareMap(hardwareMap, battery::volts),
-                Vision.fromHardwareMap(hardwareMap));
+                OutGate.fromHardwareMap(hardwareMap), Vision.fromHardwareMap(hardwareMap));
     }
 
     /**
      * Hardware-free constructor. Subsystems are handed their collaborators; nothing below this
      * line ever sees a {@code HardwareMap}. That is what keeps the stack constructible off the
      * robot — {@code new Robot(HubManager.NONE, follower, battery, new Intake(m1, s1, s2),
-     * new Transfer(m2), new Outtake(m3, battery::volts), new Vision(VisionSource.NONE))}.
+     * new Transfer(m2), new Outtake(m3, battery::volts), new OutGate(s3),
+     * new Vision(VisionSource.NONE))}.
      */
     public Robot(HubManager hubs, Follower follower, Battery battery, Intake intake,
-                 Transfer transfer, Outtake outtake, Vision vision) {
+                 Transfer transfer, Outtake outtake, OutGate outGate, Vision vision) {
         this.hubs = hubs;
         this.follower = follower;
         this.drive = new Drive(follower);
@@ -118,8 +129,9 @@ public class Robot {
         this.intake = intake;
         this.transfer = transfer;
         this.outtake = outtake;
+        this.outGate = outGate;
         this.vision = vision;
-        this.subsystems = Arrays.<Subsystem>asList(battery, drive, intake, transfer, outtake, vision);   // add new subsystems here
+        this.subsystems = Arrays.<Subsystem>asList(battery, drive, intake, transfer, outtake, outGate, vision);   // add new subsystems here
     }
 
     /** Telemetry to Panels only. */
@@ -259,7 +271,7 @@ public class Robot {
      */
     public double aimError(Alliance alliance) {
         double measured = vision.aimError(alliance);
-        if (Double.isNaN(measured)) return measured;
+        if (Double.isNaN(measured) || !LATENCY_CORRECTION) return measured;
         double atCapture = headings.headingAt(vision.captureTimeMs());
         if (Double.isNaN(atCapture)) return measured;
         double turnedSince = HeadingHistory.wrap(follower.pose().heading() - atCapture);
