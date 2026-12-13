@@ -44,6 +44,11 @@ Where to place the robot for each start, drawn to scale:
 2. **Measure the timings it plans with.** After the audience preload, look for
    `COLLECT at back-wall line`. If the header says `intake + park`, the planner expects to
    carry pollen into TeleOp. It checks the clock again after intake and shoots if time permits.
+   - From either start, after shooting at the audience spot, check that the robot moves
+     clear of the wall, turns in place, then strafes into the pickup lane. The turn target
+     is about 15.5 in from the wall. If the status says `alignment missed`, the planner
+     skipped the sweep and reserved the rest of auto for parking. Capture the drive pose
+     and the turn on video if the robot still touches the wall.
    - After the back-wall sweep, the next plan shows `Back-wall line` and the estimated
      distance to the endpoint. Expect `in range` within 1.5 in, then 0.5 s of intake with
      the drive stopped. `timeout` means the routine cut the drive short. `follower ended`

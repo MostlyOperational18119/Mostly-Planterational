@@ -77,6 +77,7 @@ public final class PlannedRoutine {
     private boolean finished;
     /** Set by the shot's decision, read when the shot step ends. */
     private Boolean shot;
+    private boolean missedLine;
     private String lineResult = "";
 
     private PlannedRoutine(Robot r, Alliance alliance, double deadlineMs,
@@ -144,6 +145,10 @@ public final class PlannedRoutine {
                 shot = null;
                 break;
             case COLLECT:
+                if (missedLine) {
+                    situation.pickups.clear(); // park without crediting an unattempted pickup
+                    break;
+                }
                 situation.held = Math.min(GameRules.MAX_POSSESSION,
                         situation.held + plan.pickup.expected);
                 situation.pickups.remove(plan.pickup);
@@ -171,6 +176,12 @@ public final class PlannedRoutine {
     }
 
     private Command commandFor(Planner.Plan p) {
+        if (p.kind == Planner.Kind.COLLECT && Planner.stageLineTurn(situation.pose, p.pickup)) {
+            double budget = Planner.driveMs(p.route) + Planner.LINE_ALIGN_MS;
+            return stagedPickup(r, situation.pose, p.pickup,
+                    budget * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS,
+                    result -> lineResult = "\n" + result, () -> missedLine = true);
+        }
         Command drive = Timeouts.limit(r.drive.follow(path(p.route)),
                 Planner.driveMs(p.route) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS);
         switch (p.kind) {
@@ -188,6 +199,31 @@ public final class PlannedRoutine {
             default:
                 return drive;
         }
+    }
+
+    static Command stagedPickup(Robot r, Pose from, FieldMap.Pickup pickup, double timeoutMs,
+                                Consumer<String> report, Runnable onMiss) {
+        return Groups.sequential(
+                Timeouts.limit(lineApproach(r, from, pickup.from), timeoutMs),
+                Commands.conditional(() -> aligned(r.drive.pose(), pickup.from),
+                        collect(r, pickup, report),
+                        Commands.instant(() -> {
+                            onMiss.run();
+                            report.accept("Back-wall line: alignment missed, skipping pickup");
+                        })));
+    }
+
+    /** Hold the shot heading until clear, turn in place, then strafe square to the lane. */
+    static Command lineApproach(Robot r, Pose from, Pose lane) {
+        double turnX = Math.max(lane.x(), FieldMap.robotRadius() + FieldMap.CLEARANCE_IN + 3);
+        Pose turn = new Pose(turnX, lane.y(), lane.heading());
+        return Groups.sequential(r.drive.hold(turn.withHeading(from.heading())),
+                r.drive.hold(turn), r.drive.hold(lane));
+    }
+
+    private static boolean aligned(Pose pose, Pose lane) {
+        return pose.distance(lane) <= 1.5
+                && Math.abs(Angle.normalizeSigned(pose.heading() - lane.heading())) <= Math.toRadians(5);
     }
 
     /** Run the pickup leg and keep the intake running through the dwell. */

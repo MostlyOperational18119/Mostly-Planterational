@@ -39,6 +39,8 @@ public final class Planner {
     public static double DRIVE_IN_PER_S = 30;
     /** Added to every drive for turning and settling at the end, ms. */
     public static double DRIVE_OVERHEAD_MS = 800;
+    /** Extra time for the separate turn and strafe into the back-wall lane. */
+    public static double LINE_ALIGN_MS = 500;
     /** Aiming, ranging and spin-up before the feed, ms (beyond the settle). */
     public static double AIM_ALLOWANCE_MS = 1500;
     /** Kept in hand when checking that the park still fits, ms. */
@@ -122,6 +124,7 @@ public final class Planner {
             if (s.held + p.expected > GameRules.MAX_POSSESSION) continue;   // possession limit
             Router.Route there = Router.route(s.pose, p.from);
             double step = driveMs(there) + collectMs(p);
+            if (stageLineTurn(s.pose, p)) step += LINE_ALIGN_MS;
             // For a carry into TeleOp, consider only the quickest pickup. Don't detour to
             // a farther one just because it ends closer to park.
             if (step < cheapestPickupMs) {
@@ -167,6 +170,11 @@ public final class Planner {
     /** A side seen up or likely up beats one that merely may be, whatever the distance. */
     private static int priority(Situation s, FieldMap.ShotSpot spot) {
         return spot.cell == s.up || spot.cell == s.likely ? 1 : 0;
+    }
+
+    /** The short approach from the audience shot has too little travel for a moving turn. */
+    static boolean stageLineTurn(Pose from, FieldMap.Pickup pickup) {
+        return !pickup.flower && from.distance(pickup.from) <= 2 * FieldMap.robotRadius();
     }
 
     static double driveMs(Router.Route r) {

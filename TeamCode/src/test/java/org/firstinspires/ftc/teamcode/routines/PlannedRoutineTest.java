@@ -27,6 +27,44 @@ public class PlannedRoutineTest {
     }
 
     @Test
+    public void missedTurnSkipsTheSweepInsteadOfDrivingIntoTheWall() {
+        FieldMap.Pickup line = FieldMap.pickups().get(0);
+        Pose shot = FieldMap.shotSpots().get(0).pose;
+        SimRobot sim = new SimRobot(shot);
+        boolean[] missed = {false};
+        Command pickup = PlannedRoutine.stagedPickup(sim.robot, shot, line, 50,
+                result -> {}, () -> missed[0] = true);
+        pickup.schedule();
+        assertTrue(sim.cycleUntil(() -> {
+            assertEquals(0, sim.intakeMotor.power(), 0);
+            return !pickup.isScheduled();
+        }, 1000));
+        assertTrue(missed[0]);
+        sim.cycles(2);
+        assertFalse(sim.drivetrain.isCommandingMotion());
+    }
+
+    @Test
+    public void lineApproachTurnsClearOfTheWallBeforeMovingIntoTheLane() {
+        FieldMap.Pickup line = FieldMap.pickups().get(0);
+        Pose shot = FieldMap.shotSpots().get(0).pose;
+        SimRobot sim = new SimRobot(shot);
+        Command approach = PlannedRoutine.lineApproach(sim.robot, shot, line.from);
+        approach.schedule();
+        assertTrue(sim.cycleUntil(() -> {
+            Pose pose = sim.pose();
+            double angle = Math.abs(Angle.normalizeSigned(pose.heading()));
+            if (angle > Math.toRadians(5) && angle < Math.toRadians(85)) {
+                assertTrue("turning too close at " + pose,
+                        pose.x() >= FieldMap.robotRadius() + FieldMap.CLEARANCE_IN);
+            }
+            return !approach.isScheduled();
+        }, 4000));
+        assertEquals(0, sim.pose().distance(line.from), 1.1);
+        assertEquals(line.from.heading(), sim.pose().heading(), Math.toRadians(3));
+    }
+
+    @Test
     public void backWallSweepStopsInsideToleranceAndStaysStoppedDuringIntakeDwell() {
         FieldMap.Pickup line = FieldMap.pickups().get(0);
         assertEquals(line.from.x(), line.to.x(), 1e-6);
