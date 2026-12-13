@@ -24,8 +24,9 @@ import org.firstinspires.ftc.teamcode.util.Timeouts;
  * <p>Intake motor: hold right bumper to collect, left bumper to eject (eject wins if both are
  * held).
  *
- * <p>D-pad up/down raises or lowers the ramp. Left raises the intake. Tap right for pollen
- * or hold B and tap right for nectar. The two servos move independently while collecting.
+ * <p>During init, D-pad left selects Toggle (default) and right selects Direct.
+ * In Toggle, up toggles the ramp and right toggles intake height. B + right selects nectar.
+ * See {@link IntakeControls} for the bindings.
  *
  * <p>It still builds the whole robot ({@code Robot.fromHardwareMap}), so the robot
  * configuration must name every device, {@code "transfer"} and {@code "outtake"} included,
@@ -44,7 +45,8 @@ public class NoShootTeleOp extends LinearOpMode {
 
         Robot robot = Robot.fromHardwareMap(hardwareMap)
                 .withTelemetry(PanelsTelemetry.INSTANCE.getTelemetry(), telemetry);
-        robot.withStatus(() -> IntakeControls.GUIDE);
+        IntakeControls intakeControls = new IntakeControls(robot.intake);
+        robot.withStatus(() -> intakeControls.guide(opModeInInit()));
         robot.follower.setPose(Pose.zero());
 
         // Built once, before the match: it reads the gamepad through suppliers each cycle.
@@ -55,9 +57,9 @@ public class NoShootTeleOp extends LinearOpMode {
                 true);
         Command collect = robot.intake.collect();
         Command eject = robot.intake.eject();
-        IntakeControls intakeControls = new IntakeControls(robot.intake);
 
         while (opModeInInit()) {
+            intakeControls.selectLayout(gamepad1);
             robot.initCycle();
         }
 

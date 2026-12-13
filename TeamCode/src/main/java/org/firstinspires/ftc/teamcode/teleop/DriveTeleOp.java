@@ -33,8 +33,9 @@ import org.firstinspires.ftc.teamcode.util.Timeouts;
  * <p>Intake: hold right bumper to collect, left bumper to eject (eject wins if both are held).
  * Both launches below run the intake while they feed, and the bumpers do nothing meanwhile.
  *
- * <p>D-pad up/down raises or lowers the ramp. Left raises the intake. Tap right for pollen
- * or hold B and tap right for nectar. The two servos move independently while collecting.
+ * <p>During init, D-pad left selects Toggle (default) and right selects Direct.
+ * In Toggle, up toggles the ramp and right toggles intake height. B + right selects nectar.
+ * See {@link IntakeControls} for the bindings.
  *
  * <p>Shoot: <b>hold Y</b>. The robot turns onto your alliance's up CELL, drives forward or back
  * to the range the shot scores from ({@code RangeController.SHOT_DISTANCE_IN}), spins the
@@ -64,7 +65,8 @@ public class DriveTeleOp extends LinearOpMode {
 
         Robot robot = Robot.fromHardwareMap(hardwareMap)
                 .withTelemetry(PanelsTelemetry.INSTANCE.getTelemetry(), telemetry);
-        robot.withStatus(() -> status(robot) + "\n" + IntakeControls.GUIDE);
+        IntakeControls intakeControls = new IntakeControls(robot.intake);
+        robot.withStatus(() -> status(robot) + "\n" + intakeControls.guide(opModeInInit()));
         robot.follower.setPose(Pose.zero());
 
         // Built once, before the match: it reads the gamepad through suppliers each cycle.
@@ -75,7 +77,6 @@ public class DriveTeleOp extends LinearOpMode {
                 true);
         Command collect = robot.intake.collect();
         Command eject = robot.intake.eject();
-        IntakeControls intakeControls = new IntakeControls(robot.intake);
         // One command over all three requirements: toggling it starts and stops them together.
         Command manualLaunch = Groups.parallel(
                 robot.outtake.spinFor(() -> shotDistance(robot)), ShootingRoutines.feed(robot));
@@ -90,6 +91,7 @@ public class DriveTeleOp extends LinearOpMode {
             // when the loop's first xWasPressed() runs and start a manual launch at START.
             if (gamepad1.xWasPressed()) alliance = Alliance.BLUE;
             if (gamepad1.b) alliance = Alliance.RED;
+            intakeControls.selectLayout(gamepad1);
             robot.initCycle();
         }
 
