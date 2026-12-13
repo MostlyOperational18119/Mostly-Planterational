@@ -33,6 +33,10 @@ import org.firstinspires.ftc.teamcode.util.Timeouts;
  * <p>Intake: hold right bumper to collect, left bumper to eject (eject wins if both are held).
  * Both launches below run the intake while they feed, and the bumpers do nothing meanwhile.
  *
+ * <p>During init, D-pad left selects Toggle (default) and right selects Direct.
+ * In Toggle, up toggles the ramp and right toggles intake height. B + right selects nectar.
+ * See {@link IntakeControls} for the bindings.
+ *
  * <p>Shoot: <b>hold Y</b>. The robot turns onto your alliance's up CELL, drives forward or back
  * to the range the shot scores from ({@code RangeController.SHOT_DISTANCE_IN}), spins the
  * flywheel, and feeds once aimed, in range and spun up ({@link ShootingRoutines#teleopShoot}).
@@ -61,7 +65,8 @@ public class DriveTeleOp extends LinearOpMode {
 
         Robot robot = Robot.fromHardwareMap(hardwareMap)
                 .withTelemetry(PanelsTelemetry.INSTANCE.getTelemetry(), telemetry);
-        robot.withStatus(() -> status(robot));
+        IntakeControls intakeControls = new IntakeControls(robot.intake);
+        robot.withStatus(() -> status(robot) + "\n" + intakeControls.guide(opModeInInit()));
         robot.follower.setPose(Pose.zero());
 
         // Built once, before the match: it reads the gamepad through suppliers each cycle.
@@ -72,10 +77,6 @@ public class DriveTeleOp extends LinearOpMode {
                 true);
         Command collect = robot.intake.collect();
         Command eject = robot.intake.eject();
-        Command setWall = robot.intake.setWall();
-        Command setFlower = robot.intake.setFlower();
-        Command nectar = robot.intake.setForNectar();
-        Command pollen = robot.intake.setForPollen();
         // One command over all three requirements: toggling it starts and stops them together.
         Command manualLaunch = Groups.parallel(
                 robot.outtake.spinFor(() -> shotDistance(robot)), ShootingRoutines.feed(robot));
@@ -90,6 +91,7 @@ public class DriveTeleOp extends LinearOpMode {
             // when the loop's first xWasPressed() runs and start a manual launch at START.
             if (gamepad1.xWasPressed()) alliance = Alliance.BLUE;
             if (gamepad1.b) alliance = Alliance.RED;
+            intakeControls.selectLayout(gamepad1);
             robot.initCycle();
         }
 
@@ -114,12 +116,7 @@ public class DriveTeleOp extends LinearOpMode {
             // A launch runs the intake itself and holds its requirement throughout, so the
             // bumpers stand down meanwhile: scheduling either would interrupt the launch.
             boolean launching = manualLaunch.isScheduled() || (shoot != null && gamepad1.y);
-            //Flower intake requires manual control of the ramp
-            if (gamepad1.dpadRightWasPressed()) {setWall.schedule();}
-            if (gamepad1.dpadLeftWasPressed()) {setFlower.schedule();}
-            //Pollen vs. nectar requires driver input
-            if (gamepad1.dpadUpWasPressed()) {nectar.schedule();}
-            if (gamepad1.dpadDownWasPressed()) {pollen.schedule();}
+            intakeControls.update(gamepad1);
             // Eject first: on its release it cancels before collect reschedules, so letting go
             // of eject while still holding collect drops straight back into collecting.
             whileHeld(eject, gamepad1.left_bumper && !launching);
