@@ -22,6 +22,16 @@ public final class SimLocalizer implements Localizer {
     private double vx, vy, omega;          // field frame
     private long lastNanos = Long.MIN_VALUE;
     private boolean nan;
+    private boolean external;
+
+    /** Desktop physics supplies one field-frame sample before each robot cycle. */
+    public void observe(Pose pose, double vx, double vy, double omega) {
+        external = true;
+        setPose(pose);
+        this.vx = vx;
+        this.vy = vy;
+        this.omega = omega;
+    }
 
     public SimLocalizer(SimDrivetrain drivetrain) {
         this.drivetrain = drivetrain;
@@ -29,6 +39,7 @@ public final class SimLocalizer implements Localizer {
 
     @Override
     public void update() {
+        if (external) return;
         long now = System.nanoTime();
         if (lastNanos != Long.MIN_VALUE) {
             double dt = Math.min(now - lastNanos, MAX_STEP_NANOS) / 1e9;

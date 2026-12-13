@@ -1,0 +1,317 @@
+"""Planar MuJoCo field. The desktop JVM owns the real-time robot loop."""
+
+import argparse
+import csv
+import json
+import math
+import sys
+import time
+from collections import deque
+from contextlib import redirect_stdout
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+from footprint import INCH, measure, read_parts
+
+# Inches, alliance frame. HIVE and near flower boxes follow the planner's
+# conservative estimates. These boxes represent keep-outs, not surveyed meshes.
+BOXES = {
+    "back": (-1, 72, 2, 148),
+    "far": (145, 72, 2, 148),
+    "right": (72, -1, 144, 2),
+    "alliance": (72, 145, 144, 2),
+    "hive": (74.5, 84.5, 45, 25),
+    "opposite": (69.5, 59.5, 45, 25),
+    "flower": (47, 141.5, 5, 5),
+    "opposite-flower": (97, 2.5, 5, 5),
+}
+# Keep the controller's start at TestPaths.START (0,0,0). Translate to the field.
+STARTS = {
+    "out-back": (24, 24),
+    "wall": (32, 24),
+    "turn": (24, 24),
+    "corner": (9, 24),
+    "drive": (24, 24),
+    "live": (24, 24),
+    "route": (24, 24),
+}
+COLUMNS = [
+    "seconds",
+    "x_in",
+    "y_in",
+    "heading_rad",
+    "vx_ips",
+    "vy_ips",
+    "omega",
+    "forward",
+    "strafe",
+    "turn",
+    "intake",
+    "servo",
+    "ramp",
+    "active",
+    "odom_x_in",
+    "odom_y_in",
+    "odom_heading_rad",
+    "contact",
+]
+STEP = 0.002
+MASS = 12.0  # provisional kg
+YAW_INERTIA = 0.32  # provisional kg m^2
+
+
+def footprint(mode):
+    if mode == "measured":
+        return np.array([[-7.7, -7.125], [7.7, -7.125], [7.7, 7.125], [-7.7, 7.125]]) * INCH
+    with Path(__file__).with_name("cad").joinpath("Wall-E.glb").open("rb") as file:
+        hulls, *_ = measure(read_parts(file))
+    # Assume camera (-Z) is forward, -X is robot left in the Y-up GLB.
+    return -hulls[mode][:, ::-1]
+
+
+class Field:
+    def __init__(self, hull, start):
+        boxes = []
+        for name, (x, y, w, h) in BOXES.items():
+            boxes.append(
+                f'<geom name="{name}" type="box" pos="{x * INCH} {y * INCH} 0" '
+                f'size="{w * INCH / 2} {h * INCH / 2} .25"/>'
+            )
+        points = " ".join(f"{x} {y} {z}" for z in (-0.05, 0.05) for x, y in hull)
+        self.model = mujoco.MjModel.from_xml_string(f"""
+        <mujoco>
+          <option timestep="{STEP}" gravity="0 0 0"/>
+          <default><geom friction=".35" solref=".008 1"/></default>
+          <asset><mesh name="outline" vertex="{points}"/></asset>
+          <worldbody>
+            {"".join(boxes)}
+            <body name="robot">
+              <inertial mass="{MASS}" pos="0 0 0" diaginertia=".25 .25 {YAW_INERTIA}"/>
+              <joint type="slide" axis="1 0 0"/>
+              <joint type="slide" axis="0 1 0"/>
+              <joint type="hinge" axis="0 0 1"/>
+              <geom name="chassis" type="mesh" mesh="outline"/>
+            </body>
+          </worldbody>
+        </mujoco>""")
+        self.data = mujoco.MjData(self.model)
+        self.data.qpos[:2] = np.asarray(start) * INCH
+        mujoco.mj_forward(self.model, self.data)
+        if self.data.ncon:
+            raise ValueError("Start intersects an obstacle. Move the start or change footprint.")
+
+    def state(self):
+        x, y, angle = self.data.qpos
+        vx, vy, omega = self.data.qvel
+        return x / INCH, y / INCH, angle, vx / INCH, vy / INCH, omega
+
+    def step(self, forward, strafe, turn):
+        # Closed-loop velocity approximation with finite traction. Linear speed
+        # limits from Constants.foresightConfig, response times await field data.
+        d = self.data
+        c, s = math.cos(d.qpos[2]), math.sin(d.qpos[2])
+        vx, vy, omega = d.qvel
+        ax = (forward * 74.087 * INCH - (c * vx + s * vy)) / 0.095
+        ay = (strafe * 58.215 * INCH - (-s * vx + c * vy)) / 0.115
+        scale = MASS / max(1, math.hypot(ax, ay) / 6.0)
+        d.qfrc_applied[0] = scale * (c * ax - s * ay)
+        d.qfrc_applied[1] = scale * (s * ax + c * ay)
+        d.qfrc_applied[2] = YAW_INERTIA * max(-30, min(30, (turn * 6.28 - omega) / 0.085))
+        mujoco.mj_step(self.model, d)
+        return {
+            self.model.geom(i).name
+            for contact in d.contact
+            for i in contact.geom
+            if self.model.geom(i).name != "chassis"
+        }
+
+
+class Odometry:
+    """Return delayed wheel-distance readings relative to the start pose."""
+
+    def __init__(self, start, delay_ms, scale):
+        self.start = start
+        self.delay = delay_ms / 1000
+        self.scale = scale
+        self.samples = deque()
+
+    def read(self, t, state):
+        self.samples.append((t, state))
+        while len(self.samples) > 1 and self.samples[1][0] <= t - self.delay:
+            self.samples.popleft()
+        x, y, angle, vx, vy, omega = self.samples[0][1]
+        return (
+            (x - self.start[0]) * self.scale,
+            (y - self.start[1]) * self.scale,
+            angle,
+            vx * self.scale,
+            vy * self.scale,
+            omega,
+        )
+
+
+def run(args):
+    hull = footprint(args.body)
+    start = args.start or STARTS[args.scenario]
+    field = Field(hull, start)
+    odometry = Odometry(start, args.delay_ms, args.odom_scale)
+    meta = {
+        "scenario": args.scenario,
+        "body": args.body,
+        "boxes": BOXES,
+        "via": args.via,
+        "hull": (hull / INCH).tolist(),
+        "delay_ms": args.delay_ms,
+        "odom_scale": args.odom_scale,
+    }
+    view = None
+    if args.scenario == "live":
+        from viewer import Viewer
+
+        view = Viewer(meta)
+    scenario = {"live": "manual", "wall": "manual", "drive": "manual", "corner": "turn"}.get(
+        args.scenario, args.scenario
+    )
+    print(scenario)
+    if scenario == "route":
+        print(len(args.via))
+        for x, y, degrees in args.via:
+            print(x - start[0], y - start[1], math.radians(degrees))
+    if input() != "ready":
+        raise RuntimeError("Missing Java handshake")
+    rows = []
+    output = [0.0] * 7
+    finish = None
+    epoch = time.monotonic()
+    next_draw = 0
+    closing = False
+    while True:
+        # Advance under the previous command to the next measured sensor time.
+        # Pedro and Ivy use JVM wall time. Avoid simulating an entire debugger pause.
+        now = time.monotonic()
+        lag = now - epoch - field.data.time
+        if lag > 0.05:
+            epoch += lag - 0.05
+        target = now - epoch
+        contacts = set()
+        while field.data.time + STEP <= target:
+            contacts.update(field.step(*output[:3]))
+        t = field.data.time
+        state = field.state()
+        x, y, *_ = state
+        sticks = args.sticks if args.scenario == "drive" else (0, 0, 0)
+        if args.scenario == "wall":
+            sticks = (-0.55 if t < 1.45 else 0.45 if t < 2.15 else 0, 0, 0)
+        buttons = 0
+        if view:
+            controls = view.controls()
+            if controls is None:
+                closing = True
+            else:
+                sticks, buttons = controls
+        sensed = odometry.read(t, state)
+        print(*sensed, *sticks, buttons)
+        output = list(map(float, input().split()))
+        if len(output) != 7 or not all(map(math.isfinite, output)):
+            raise ValueError(f"Invalid actuator frame {output}")
+        rows.append(
+            [
+                t,
+                *state,
+                *output,
+                sensed[0] + start[0],
+                sensed[1] + start[1],
+                sensed[2],
+                ",".join(sorted(contacts)),
+            ]
+        )
+        if view and t >= next_draw:
+            view.draw(rows, len(rows) - 1)
+            next_draw = t + 1 / 45
+        if not output[-1] and finish is None:
+            finish = t + 0.35
+        if closing or t >= args.seconds or (finish is not None and t >= finish):
+            break
+        time.sleep(max(0, now + 0.005 - time.monotonic()))
+    print("stop")
+    suffix = ""
+    if args.delay_ms or args.odom_scale != 1:
+        suffix = f"-{args.delay_ms:g}ms-{args.odom_scale:g}x"
+    path = Path("runs") / f"{args.label or args.scenario}-{args.body}{suffix}.csv"
+    path.parent.mkdir(exist_ok=True)
+    path.with_suffix(".json").write_text(json.dumps(meta))
+    with path.open("w", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(COLUMNS)
+        writer.writerows(rows)
+    hit = sorted({row[-1] for row in rows if row[-1]})
+    print(
+        f"{path}: {t:.2f}s, {len(rows)} frames, final ({x:.2f}, {y:.2f}) in, "
+        f"{math.degrees(state[2]):.1f} deg, contacts {hit or 'none'}",
+        file=sys.stderr,
+    )
+    if args.fail_on_contact and hit:
+        raise SystemExit(f"Contact detected: {', '.join(hit)}")
+    if scenario != "manual" and finish is None:
+        raise SystemExit("Controller did not finish within the scenario deadline")
+    if args.via:
+        gx, gy, degrees = args.via[-1]
+        miss = math.hypot(gx - x, gy - y)
+        error = math.remainder(math.degrees(state[2]) - degrees, 360)
+        print(f"Goal error {miss:.2f} in, {error:+.1f} deg", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("scenario", choices=STARTS, nargs="?", default="out-back")
+    parser.add_argument(
+        "--body", choices=["measured", "Drivetrain", "Assembly"], default="measured"
+    )
+    parser.add_argument("--start", nargs=2, type=float, metavar=("X", "Y"))
+    parser.add_argument(
+        "--sticks", nargs=3, type=float, default=(0.4, 0, 0), metavar=("FORWARD", "LEFT", "CCW")
+    )
+    parser.add_argument(
+        "--via",
+        nargs=3,
+        type=float,
+        action="append",
+        default=[],
+        metavar=("X", "Y", "DEGREES"),
+        help="route waypoint, turn on arrival",
+    )
+    parser.add_argument("--label", help="output name, e.g. flower-detour")
+    parser.add_argument(
+        "--fail-on-contact", action="store_true", help="fail after saving the trace"
+    )
+    parser.add_argument("--seconds", type=float)
+    parser.add_argument("--delay-ms", type=float, default=0, help="odometry latency")
+    parser.add_argument("--odom-scale", type=float, default=1, help="linear odometry multiplier")
+    with redirect_stdout(sys.stderr):  # keep argparse help out of the JVM protocol
+        args = parser.parse_args()
+    if args.label and not all(c.isalnum() or c in "-_" for c in args.label):
+        parser.error("Use letters, digits, dashes and underscores in the label")
+    if bool(args.via) != (args.scenario == "route"):
+        parser.error("Use route with one or more --via X Y DEGREES")
+    if any(not (0 <= x <= 144 and 0 <= y <= 144 and math.isfinite(a)) for x, y, a in args.via):
+        parser.error("Waypoints must be on the field with finite headings")
+    if not 0 <= args.delay_ms <= 1000 or not 0 < args.odom_scale <= 10:
+        parser.error("Expected delay 0..1000 ms and distance scale in (0, 10]")
+    if any(not -1 <= value <= 1 for value in args.sticks):
+        parser.error("Stick inputs must be in [-1,1]")
+    if args.start and any(not 0 <= value <= 144 for value in args.start):
+        parser.error("Start must be on the 144 inch field")
+    if args.seconds is None:
+        args.seconds = {
+            "live": 120,
+            "route": 15,
+            "wall": 2.7,
+            "drive": 3,
+            "corner": 3,
+            "turn": 3,
+        }.get(args.scenario, 8)
+    if not math.isfinite(args.seconds) or args.seconds <= 0:
+        parser.error("Expected a positive, finite duration")
+    run(args)

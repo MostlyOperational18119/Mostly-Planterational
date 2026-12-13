@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+if [ "${1:-}" = replay ]; then
+    exec "${SIM_PYTHON:-simulation/.venv/bin/python}" simulation/viewer.py "${2:-simulation/runs/out-back-measured.csv}"
+fi
+if [ -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ]; then
+    export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+fi
+exec ./gradlew -q :TeamCode:simulate --args="${*:-out-back}"

@@ -1,0 +1,85 @@
+"""End-to-end checks using the real Java controller. Run separately from unit tests."""
+
+import csv
+import math
+import subprocess
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def run(name, *args, label=None, expect_contact=False):
+    cmd = [str(HERE / "run"), name, *args]
+    if label:
+        cmd.extend(["--label", label])
+    result = subprocess.run(cmd, check=False, timeout=180, capture_output=True, text=True)
+    if expect_contact:
+        if result.returncode == 0 or "Contact detected: flower" not in result.stderr:
+            raise AssertionError(result.stderr)
+    elif result.returncode:
+        raise AssertionError(result.stderr)
+    with (HERE / "runs" / f"{label or name}-measured.csv").open() as file:
+        return [
+            {k: v if k == "contact" else float(v) for k, v in row.items()}
+            for row in csv.DictReader(file)
+        ]
+
+
+class ControllerTest(unittest.TestCase):
+    def test_out_back(self):
+        rows = run("out-back")
+        self.assertFalse(any(r["contact"] for r in rows))
+        self.assertAlmostEqual(max(r["x_in"] for r in rows), 48, delta=1)
+        self.assertAlmostEqual(rows[-1]["x_in"], 24, delta=1)
+        self.assertLess(rows[-1]["seconds"], 4.5)
+        self.assertFalse(rows[-1]["active"])
+        self.assertEqual(rows[-1]["intake"], 0)
+        collect = next(i for i, r in enumerate(rows) if r["intake"] > 0)
+        eject = next(i for i, r in enumerate(rows) if r["intake"] < 0)
+        self.assertLess(collect, eject)
+        self.assertAlmostEqual(rows[collect]["x_in"], 31.2, delta=2)
+
+    def test_same_turn_only_contacts_wall_near_corner(self):
+        clear = run("turn")
+        corner = run("corner")
+        self.assertFalse(any(r["contact"] for r in clear))
+        self.assertTrue(any(r["contact"] == "back" for r in corner))
+        self.assertGreater(max(r["x_in"] for r in corner), 10)
+        for rows in (clear, corner):
+            self.assertAlmostEqual(rows[-1]["heading_rad"], math.pi / 2, delta=0.06)
+
+    def test_flower_blocks_direct_leg_but_detour_reaches_goal(self):
+        start = ["--start", "10", "131", "--fail-on-contact"]
+        goal = ["--via", "108", "136", "0"]
+        direct = run(
+            "route", *start, *goal, "--seconds", "2", label="flower-direct", expect_contact=True
+        )
+        self.assertTrue(any(r["contact"] == "flower" for r in direct))
+        detour = run(
+            "route",
+            *start,
+            "--via",
+            "30",
+            "122",
+            "0",
+            "--via",
+            "66",
+            "122",
+            "0",
+            *goal,
+            label="flower-clear",
+        )
+        self.assertAlmostEqual(detour[-1]["x_in"], 108, delta=1)
+        self.assertAlmostEqual(detour[-1]["y_in"], 136, delta=1)
+
+    def test_manual_drive_into_wall_and_back(self):
+        rows = run("wall")
+        self.assertTrue(any(r["contact"] == "back" and r["forward"] < 0 for r in rows))
+        self.assertAlmostEqual(min(r["x_in"] for r in rows), 7.7, delta=0.2)
+        self.assertGreater(rows[-1]["x_in"], 20)
+        self.assertFalse(rows[-1]["contact"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -89,6 +89,11 @@ public final class SimDrivetrain implements Drivetrain {
         return map;
     }
 
+    // Normalised robot-frame commands before the unit-test speed model.
+    public double forward() { return forward; }
+    public double strafe() { return strafe; }
+    public double turn() { return turn; }
+
     // --- for SimLocalizer and assertions; robot frame ---
 
     /** Forward speed, in/s. */

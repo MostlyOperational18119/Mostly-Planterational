@@ -7,7 +7,6 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.ivy.Scheduler;
 
 import org.firstinspires.ftc.teamcode.Robot;
-import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 import org.firstinspires.ftc.teamcode.subsystems.Battery;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.subsystems.OutGate;
@@ -22,8 +21,8 @@ import java.util.function.BooleanSupplier;
 /**
  * The whole robot below the OpMode, with no Android: the real {@link Robot}, {@link Follower},
  * Foresight, subsystems and Scheduler, over a simulated drivetrain, localizer and motors.
- * Tier 2 of the Testing section of CLAUDE.md. Foresight runs on {@link SimForesight}'s
- * config, not {@link Constants}' — the team's is empty until AutoTune has run.
+ * Tier 2 of the Testing section of CLAUDE.md. Unit tests default to {@link SimForesight}.
+ * The desktop simulator can supply the competition configuration.
  *
  * <p>Resets the static Scheduler on construction — one {@code SimRobot} per test.
  */
@@ -45,11 +44,16 @@ public final class SimRobot {
     public volatile double volts = Battery.NOMINAL_VOLTS;
     public final Battery battery = new Battery(() -> volts);
     /** The config the follower runs on, for tests of per-path modifiers. */
-    public final ForesightConfig foresight = SimForesight.config();
+    public final ForesightConfig foresight;
     public final Follower follower;
     public final Robot robot;
 
     public SimRobot(Pose start) {
+        this(start, SimForesight.config());
+    }
+
+    public SimRobot(Pose start, ForesightConfig foresight) {
+        this.foresight = foresight;
         Scheduler.reset();
         follower = new Follower(localizer, drivetrain, new Foresight(foresight));
         robot = new Robot(HubManager.NONE, follower, battery, new Intake(intakeMotor.motor, intakeServo.servo, rampServo.servo),
