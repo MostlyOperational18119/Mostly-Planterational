@@ -1,7 +1,7 @@
 # Wall-E desktop simulator
 
 Run the Java robot loop against a local MuJoCo field. This branch includes
-keyboard/gamepad driving, test routes, contact detection and offline replay.
+3D keyboard/gamepad driving, test routes, contact detection and offline replay.
 Nothing connects to a Control Hub. Desktop libraries stay out of the APK.
 
 ## Start from the repository root
@@ -30,6 +30,39 @@ closes the window and saves the run. Live mode ends after 120 seconds by default
 | Raise intake or select pollen | Right | D-pad right |
 | Select nectar | B + right | B + D-pad right |
 
+## 3D cameras
+
+Live driving and replay start in Follow. The camera controls work in both modes.
+The robot always drives relative to its own heading, regardless of the view.
+
+| Input | View |
+|---|---|
+| 1 | Fixed overview of the field |
+| 2 | Follow the robot with the camera facing a fixed direction |
+| 3 | Chase the robot and turn with it |
+| Left drag / scroll | Orbit / zoom |
+| C | Show the recorded collision outlines through the 3D models |
+| Tab | Switch between 3D and the overhead map |
+
+The viewer needs OpenGL 3.3 for 3D. Use `SIM_VIEW=2d ./simulation/run live`
+for the lighter map view. Headless scenarios don't load the renderer.
+
+With the local exports in place, the first 3D launch converts
+`simulation/cad/field-cad-step.step` and `simulation/cad/Wall-E.glb` to
+simplified meshes. To prepare them separately, run
+`simulation/.venv/bin/python simulation/assets3d.py` from the repository root.
+Allow about a minute for a cold build. The ignored `*.render.npz` caches are
+rebuilt when the source or importer changes. Missing models fall back to
+simple shapes. No network service or Onshape account is needed to render.
+
+The field mesh is centred at (72, 72) inches. STEP +Y is up, -Z points along
+field +X and -X points toward the red wall. Clear wall panels are omitted
+for visibility. The CAD robot is drawn at its wheel-centre reference, even
+when the selected physics body is the measured rectangle. Wheel spin follows
+chassis motion using a no-slip estimate. Intake geometry and field game pieces
+are static. The recorded contact outlines are the authoritative physics
+geometry. Old replays retain the collision boxes saved with their runs.
+
 ## Repeat a drive and inspect the result
 
 ```sh
@@ -48,7 +81,7 @@ Turn and corner run the same quarter turn at different wall distances. Wall
 reverses into the back wall, pulls away and stops. Drive accepts constant
 forward, left and counterclockwise stick inputs from -1 to 1.
 
-The replay shows the actual footprint in teal, the sensed pose in gold when
+The map shows the collision footprint in teal, the sensed pose in gold when
 odometry errors are enabled, and contacts in red. Space pauses, left/right step
 by 0.1 s, Home restarts and clicking the timeline seeks. Runs save a CSV and
 matching JSON in the ignored simulation/runs directory. Keep both files together.
@@ -87,7 +120,7 @@ this harness. Existing Java unit tests retain their fast SimForesight model.
 MuJoCo advances a planar rigid body in 2 ms increments. Controller time is
 real elapsed time, with a nominal 5 ms loop. A stall over 50 ms drops excess
 physics time. Repeated runs can vary slightly. The field uses approximate solid
-keep-outs for both HIVEs and two near-wall flowers. Full-power translation
+keep-outs for both HIVEs and boxes measured from Flower Layer B for all four flowers. Full-power translation
 speeds follow the team's AutoTune measurements. Mass, yaw inertia, acceleration,
 friction, turn speed and velocity response are provisional. The current model
 applies body forces without simulating individual mecanum rollers. Odometry
@@ -103,7 +136,7 @@ simulation/.venv/bin/python simulation/check_runs.py -v
 ./gradlew :TeamCode:testDebugUnitTest
 ```
 
-The first suite runs without Java or private CAD. The second launches the JVM
+The first suite runs without Java or private CAD. The rendering smoke test skips when OpenGL is unavailable. The second launches the JVM
 for each scenario and checks the saved results. It deliberately exercises
 collisions, including the direct flower route. The third is the team's JVM suite.
 
@@ -116,15 +149,12 @@ camera direction and intake pose before interpreting field clearances. The
 full outline is longer than the measured robot. Some near-wall starting
 positions will be rejected with this body.
 
-Run locally from the simulation directory with uv. Keep all exports in the
+For the standalone footprint checks below, run from the simulation directory. Keep all exports in the
 ignored cad directory. The default input is a compressed Onshape GLB named
 `cad/Wall-E.glb`. Both scripts also accept a different GLB path. No STEP
 conversion or network upload is required.
 
 ```sh
-uv venv --python 3.12
-uv pip install -r requirements.txt
-.venv/bin/python -m unittest -v
 .venv/bin/python footprint.py --wall-in 15.5
 .venv/bin/python wall_check.py
 ```

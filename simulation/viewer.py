@@ -21,17 +21,25 @@ BG = "#0b121e"
 PANEL = "#131f30"
 
 
-def screen(x, y):
-    return round(28 + x * 4.5), round(712 - y * 4.5)
-
-
 class Viewer:
     def __init__(self, meta, replay=False):
         pg.display.init()
         pg.font.init()
-        self.window = pg.display.set_mode((1040, 790))
-        pg.display.set_caption("18119  /  Wall-E simulator")
-        self.fonts = {s: pg.font.Font(None, s) for s in (18, 22, 26, 34)}
+        self.scene = None
+        use_3d = os.environ.get("SIM_VIEW") != "2d"
+        self.extra = 232 if use_3d else 0
+        self.display = pg.Window(
+            "18119  /  Wall-E simulator", size=(1040 + self.extra, 790), allow_high_dpi=True
+        )
+        self.sync_surface()
+        if use_3d:
+            try:
+                from scene import Scene
+
+                self.scene = Scene(meta, self.px(880, 648))
+            except (ImportError, RuntimeError, ValueError, OSError) as exc:
+                print(f"3D unavailable, using map: {exc}", file=sys.stderr)
+        self.map = self.scene is None
         self.meta = meta
         self.replay = replay
         self.pad = None
@@ -42,9 +50,47 @@ class Viewer:
                     self.pad = controller.Controller(i)
                     break
 
+    def px(self, *points):
+        return tuple(round(v * self.scale) for v in points)
+
+    def sync_surface(self):
+        # SDL mouse events and window dimensions use points. The backing surface
+        # can have twice as many pixels on each axis, even in a fixed-size window.
+        self.window = self.display.get_surface()
+        scale = self.window.get_width() / self.display.size[0]
+        if scale != getattr(self, "scale", None):
+            self.scale = scale
+            self.fonts = {s: pg.font.Font(None, round(s * scale)) for s in (18, 22, 26, 34)}
+            if self.scene:
+                self.scene.resize(self.px(880, 648))
+
+    def camera_event(self, event):
+        if event.type in (pg.WINDOWDISPLAYCHANGED, pg.WINDOWSIZECHANGED):
+            self.sync_surface()
+        if self.scene is None:
+            return
+        camera = self.scene.camera
+        if event.type == pg.KEYDOWN:
+            if event.key == pg.K_TAB:
+                self.map = not self.map
+            if event.key == pg.K_c:
+                self.scene.overlay = not self.scene.overlay
+            modes = {pg.K_1: "field", pg.K_2: "follow", pg.K_3: "chase"}
+            if event.key in modes:
+                self.map = False
+                camera.preset(modes[event.key])
+        if not self.map:
+            if event.type == pg.MOUSEWHEEL:
+                camera.zoom(event.y)
+            if event.type == pg.MOUSEMOTION and event.buttons[0] and event.pos[1] < 722:
+                camera.orbit(*event.rel)
+
     def controls(self):
         for event in pg.event.get():
-            if event.type == pg.QUIT or (event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE):
+            self.camera_event(event)
+            if event.type in (pg.QUIT, pg.WINDOWCLOSE) or (
+                event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE
+            ):
                 return None
         keys = pg.key.get_pressed()
         speed = 0.35 if keys[pg.K_LSHIFT] else 0.75
@@ -73,7 +119,9 @@ class Viewer:
         return sticks, sum(1 << i for i, held in enumerate(buttons) if held)
 
     def text(self, x, y, content, size=22, color=INK):
-        self.window.blit(self.fonts[size].render(content, True, color), (x, y))
+        if x >= 708:
+            x += self.extra
+        self.window.blit(self.fonts[size].render(content, True, color), self.px(x, y))
 
     def draw(self, rows, index):
         (
@@ -93,53 +141,29 @@ class Viewer:
             _active,
             ox,
             oy,
-            oa,
+            _oa,
             contact,
         ) = rows[index]
         win = self.window
         win.fill(BG)
         self.text(28, 22, "18119    /    WALL-E", 26, TEAL)
         self.text(258, 24, self.meta["scenario"].upper() + "     /     " + self.meta["body"], 22)
-        pg.draw.rect(win, PANEL, (28, 64, 648, 648))
-        for i in range(0, 145, 24):
-            pg.draw.line(win, "#2c3c50", screen(i, 0), screen(i, 144))
-            pg.draw.line(win, "#2c3c50", screen(0, i), screen(144, i))
-        for name, (cx, cy, w, h) in self.meta["boxes"].items():
-            rect = pg.Rect(*screen(cx - w / 2, cy + h / 2), round(w * 4.5), round(h * 4.5))
-            color = RED if name in contact.split(",") else "#3c5066"
-            pg.draw.rect(win, color, rect)
-            if w == 45:
-                self.text(rect.centerx - 45, rect.centery - 7, "HIVE ZONE", 18)
-        if self.meta.get("via"):
-            plan = [screen(rows[0][1], rows[0][2])]
-            for tx, ty, _ in self.meta["via"]:
-                plan.append(screen(tx, ty))
-                pg.draw.circle(win, GOLD, plan[-1], 5, 2)
-            pg.draw.lines(win, GOLD, False, plan, 1)
-        path = [screen(r[1], r[2]) for r in rows[: index + 1 : 3]]
-        if len(path) > 1:
-            pg.draw.lines(win, "#4cafa3", False, path, 3)
-        for r in rows[: index + 1]:
-            if r[-1]:
-                pg.draw.circle(win, RED, screen(r[1], r[2]), 4)
-        c, sn = math.cos(a), math.sin(a)
-
-        def point(u, v):
-            return screen(x + c * u - sn * v, y + sn * u + c * v)
-
-        body = [point(*p) for p in self.meta["hull"]]
-        pg.draw.polygon(win, "#1b605f", body)
-        pg.draw.polygon(win, RED if contact else TEAL, body, 3)
-        pg.draw.polygon(win, INK, [point(5, 0), point(-2, 3), point(-1, 0), point(-2, -3)])
+        if self.map:
+            self.draw_map(rows, index)
+        else:
+            frame = self.scene.draw(rows, index)
+            win.blit(pg.image.frombytes(frame, self.scene.size, "RGBA", True), self.px(28, 64))
+        if self.scene:
+            mode = "MAP" if self.map else self.scene.camera.mode.upper()
+            self.text(550, 24, f"{mode}    /    1  Field     2  Follow     3  Chase", 22, GOLD)
+            self.text(
+                28,
+                720,
+                "Drag to orbit     Scroll to zoom     C  Collision outlines     Tab  Map / 3D",
+                18,
+                MUTED,
+            )
         if self.meta["delay_ms"] or self.meta["odom_scale"] != 1:
-            ghost = [
-                screen(
-                    ox + math.cos(oa) * u - math.sin(oa) * v,
-                    oy + math.sin(oa) * u + math.cos(oa) * v,
-                )
-                for u, v in self.meta["hull"]
-            ]
-            pg.draw.polygon(win, GOLD, ghost, 2)
             self.text(708, 696, f"Odometry error    {math.hypot(x - ox, y - oy):.2f} in", 22, GOLD)
         self.text(708, 23, "REPLAY" if self.replay else "LIVE", 22, GOLD)
         self.text(898, 18, f"{t:6.2f} s", 34)
@@ -159,11 +183,11 @@ class Viewer:
         ):
             top = 272 + i * 38
             self.text(708, top, label)
-            pg.draw.rect(win, "#28384a", (802, top + 3, 140, 10))
+            pg.draw.rect(win, "#28384a", self.px(802 + self.extra, top + 3, 140, 10))
             pg.draw.rect(
                 win,
                 TEAL if value >= 0 else GOLD,
-                (872 + min(0, value * 70), top + 3, abs(value * 70), 10),
+                self.px(872 + self.extra + min(0, value * 70), top + 3, abs(value * 70), 10),
             )
             self.text(953, top, f"{value:+.2f}")
         self.text(708, 446, f"Intake servo   {servo:.2f}     Ramp   {ramp:.2f}")
@@ -188,13 +212,69 @@ class Viewer:
         for i, hint in enumerate(hints):
             self.text(708, 542 + i * 33, hint, 22)
         if self.replay:
-            pg.draw.rect(win, "#35455b", (28, 750, 984, 6))
+            pg.draw.rect(win, "#35455b", self.px(28, 750, 984 + self.extra, 6))
             duration = max(0.001, rows[-1][0])
             for r in rows:
                 if r[-1]:
-                    pg.draw.rect(win, RED, (28 + 984 * r[0] / duration, 748, 3, 10))
-            pg.draw.circle(win, TEAL, (round(28 + 984 * t / duration), 753), 8)
-        pg.display.flip()
+                    pg.draw.rect(
+                        win, RED, self.px(28 + (984 + self.extra) * r[0] / duration, 748, 3, 10)
+                    )
+            pg.draw.circle(
+                win,
+                TEAL,
+                self.px(28 + (984 + self.extra) * t / duration, 753),
+                round(8 * self.scale),
+            )
+        self.display.flip()
+
+    def draw_map(self, rows, index):
+        def screen(x, y):
+            return self.px(28 + x * 4.5, 712 - y * 4.5)
+
+        win = self.window
+        stroke = round(self.scale)
+        x, y, a = rows[index][1:4]
+        ox, oy, oa, contact = rows[index][-4:]
+        pg.draw.rect(win, PANEL, self.px(28, 64, 648, 648))
+        for i in range(0, 145, 24):
+            pg.draw.line(win, "#2c3c50", screen(i, 0), screen(i, 144), stroke)
+            pg.draw.line(win, "#2c3c50", screen(0, i), screen(144, i), stroke)
+        for name, (cx, cy, w, h) in self.meta["boxes"].items():
+            rect = pg.Rect(screen(cx - w / 2, cy + h / 2), self.px(w * 4.5, h * 4.5))
+            color = RED if name in contact.split(",") else "#3c5066"
+            pg.draw.rect(win, color, rect)
+            if w == 45:
+                self.text(28 + cx * 4.5 - 45, 712 - cy * 4.5 - 7, "HIVE ZONE", 18)
+        if self.meta.get("via"):
+            plan = [screen(rows[0][1], rows[0][2])]
+            for tx, ty, _ in self.meta["via"]:
+                plan.append(screen(tx, ty))
+                pg.draw.circle(win, GOLD, plan[-1], 5 * stroke, 2 * stroke)
+            pg.draw.lines(win, GOLD, False, plan, stroke)
+        path = [screen(r[1], r[2]) for r in rows[: index + 1 : 3]]
+        if len(path) > 1:
+            pg.draw.lines(win, "#4cafa3", False, path, 3 * stroke)
+        for r in rows[: index + 1]:
+            if r[-1]:
+                pg.draw.circle(win, RED, screen(r[1], r[2]), 4 * stroke)
+        c, sn = math.cos(a), math.sin(a)
+
+        def point(u, v):
+            return screen(x + c * u - sn * v, y + sn * u + c * v)
+
+        body = [point(*p) for p in self.meta["hull"]]
+        pg.draw.polygon(win, "#1b605f", body)
+        pg.draw.polygon(win, RED if contact else TEAL, body, 3 * stroke)
+        pg.draw.polygon(win, INK, [point(5, 0), point(-2, 3), point(-1, 0), point(-2, -3)])
+        if self.meta["delay_ms"] or self.meta["odom_scale"] != 1:
+            ghost = [
+                screen(
+                    ox + math.cos(oa) * u - math.sin(oa) * v,
+                    oy + math.sin(oa) * u + math.cos(oa) * v,
+                )
+                for u, v in self.meta["hull"]
+            ]
+            pg.draw.polygon(win, GOLD, ghost, 2 * stroke)
 
 
 def replay(path):
@@ -210,7 +290,10 @@ def replay(path):
     while True:
         delta = clock.tick(60) / 1000
         for event in pg.event.get():
-            if event.type == pg.QUIT or (event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE):
+            view.camera_event(event)
+            if event.type in (pg.QUIT, pg.WINDOWCLOSE) or (
+                event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE
+            ):
                 return
             if event.type == pg.KEYDOWN:
                 if event.key == pg.K_SPACE:
@@ -222,9 +305,9 @@ def replay(path):
                 if event.key in (pg.K_LEFT, pg.K_RIGHT):
                     playing = False
                     t += 0.1 if event.key == pg.K_RIGHT else -0.1
-            if event.type == pg.MOUSEBUTTONDOWN and event.pos[1] >= 730:
+            if event.type == pg.MOUSEBUTTONDOWN and event.button == 1 and event.pos[1] >= 730:
                 playing = False
-                t = times[-1] * (event.pos[0] - 28) / 984
+                t = times[-1] * (event.pos[0] - 28) / (984 + view.extra)
         t = max(0, min(times[-1], t + delta * playing))
         if t >= times[-1]:
             playing = False

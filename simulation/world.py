@@ -15,8 +15,9 @@ import numpy as np
 
 from footprint import INCH, measure, read_parts
 
-# Inches, alliance frame. HIVE and near flower boxes follow the planner's
-# conservative estimates. These boxes represent keep-outs, not surveyed meshes.
+# Inches, alliance frame. Retain the planner's conservative HIVE keep-outs.
+# The official STEP has Y up and its origin at field centre. Flower layer B
+# extends 65.53 to 70.66 in from centre, and spans 20.36 to 26.43 in laterally.
 BOXES = {
     "back": (-1, 72, 2, 148),
     "far": (145, 72, 2, 148),
@@ -24,8 +25,10 @@ BOXES = {
     "alliance": (72, 145, 144, 2),
     "hive": (74.5, 84.5, 45, 25),
     "opposite": (69.5, 59.5, 45, 25),
-    "flower": (47, 141.5, 5, 5),
-    "opposite-flower": (97, 2.5, 5, 5),
+    "flower": (48.605, 140.095, 6.07, 5.13),
+    "opposite-flower": (95.395, 3.905, 6.07, 5.13),
+    "back-flower": (3.905, 48.605, 5.13, 6.07),
+    "far-flower": (140.095, 95.395, 5.13, 6.07),
 }
 # Keep the controller's start at TestPaths.START (0,0,0). Translate to the field.
 STARTS = {

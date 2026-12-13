@@ -3,3 +3,6 @@ numpy==2.5.5
 scipy==1.18.1
 mujoco==4.1.0
 pygame-ce==2.5.8
+cadquery-ocp-novtk==8.0.1.1.0
+moderngl==5.13.0
+fast-simplification==0.2.0

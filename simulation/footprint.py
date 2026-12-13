@@ -20,8 +20,8 @@ DETACHED_PARTS = (
 )
 
 
-def read_parts(file):
-    """Yield body name, drivetrain membership and world vertices in GLB metres."""
+def glb_header(file):
+    """Read a self-contained GLB and locate the binary chunk."""
     magic, version, size, length, kind = struct.unpack("<4sIII4s", file.read(20))
     if (magic, version, kind) != (b"glTF", 2, b"JSON") or size != file.seek(0, 2):
         raise ValueError("Expected a complete GLB 2 file")
@@ -30,6 +30,42 @@ def read_parts(file):
     if file.read(8)[4:] != b"BIN\0":
         raise ValueError("Expected an embedded binary buffer")
     base = file.tell()
+
+    return doc, base
+
+
+def instances(doc, *, wheel_groups=False):
+    """Yield mesh instances with composed glTF transforms."""
+    from scipy.spatial.transform import Rotation
+
+    def visit(index, parent, drive, wheel=None):
+        node = doc["nodes"][index]
+        name = node.get("name", "")
+        if "matrix" in node:
+            local = np.array(node["matrix"]).reshape(4, 4).T
+        else:
+            local = np.eye(4)
+            if "rotation" in node:
+                local[:3, :3] = Rotation.from_quat(node["rotation"]).as_matrix()
+            local[:3, :3] *= node.get("scale", 1)
+            local[:3, 3] = node.get("translation", 0)
+        world = parent @ local
+        drive = drive or name.startswith("NEW DT ")
+        if "Mecanum Wheel Set" in name:
+            wheel = index
+        if "mesh" in node:
+            instance = name, drive, node["mesh"], world
+            yield (*instance, wheel) if wheel_groups else instance
+        for child in node.get("children", []):
+            yield from visit(child, world, drive, wheel)
+
+    for root in doc["scenes"][doc.get("scene", 0)]["nodes"]:
+        yield from visit(root, np.eye(4), False)
+
+
+def read_parts(file):
+    """Yield body name, drivetrain membership and world vertices in GLB metres."""
+    doc, base = glb_header(file)
 
     @lru_cache(maxsize=32)
     def vertices(index):
@@ -43,20 +79,15 @@ def read_parts(file):
             arrays.append(DracoPy.decode(file.read(view["byteLength"])).points)
         return np.vstack(arrays)
 
-    def visit(index, parent, drive):
-        node = doc["nodes"][index]
-        name = node.get("name", "")
-        if any(key in node for key in ("translation", "rotation", "scale")):
-            raise ValueError("Expected Onshape matrix transforms")
-        world = parent @ np.asarray(node.get("matrix", np.eye(4))).reshape(4, 4).T
-        drive = drive or name.startswith("NEW DT ")
-        if "mesh" in node:
-            yield name, drive, vertices(node["mesh"]) @ world[:3, :3].T + world[:3, 3]
-        for child in node.get("children", []):
-            yield from visit(child, world, drive)
+    for name, drive, index, world in instances(doc):
+        yield name, drive, vertices(index) @ world[:3, :3].T + world[:3, 3]
 
-    for root in doc["scenes"][doc.get("scene", 0)]["nodes"]:
-        yield from visit(root, np.eye(4), False)
+
+def excluded_body(name, centre):
+    return any(tag in name.lower() for tag in ("am-5851", "am-5852", "pollen", "nectar")) or any(
+        name.endswith(part) and np.allclose(centre, position, atol=0.001, rtol=0)
+        for part, position in DETACHED_PARTS
+    )
 
 
 def outline(points):
@@ -72,15 +103,9 @@ def measure(parts):
     excluded = []
     bounds = []
     for name, drive, xyz in parts:
-        if any(tag in name.lower() for tag in ("am-5851", "am-5852", "pollen", "nectar")):
-            excluded.append(name)
-            continue
         low, high = xyz.min(axis=0), xyz.max(axis=0)
         centre = (low + high) / 2
-        if any(
-            name.endswith(part) and np.allclose(centre, position, atol=0.001, rtol=0)
-            for part, position in DETACHED_PARTS
-        ):
+        if excluded_body(name, centre):
             excluded.append(name)
             continue
         bounds.append((name, low, high))
