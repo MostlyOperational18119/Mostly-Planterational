@@ -27,6 +27,28 @@ public class PlannedRoutineTest {
     }
 
     @Test
+    public void parkFromBackWallLineClearsTheAllianceWallFlower() {
+        checkParkPastFlower(FieldMap.pickups().get(0).to);
+        // A deeper corner finish, just past 90 degrees, selects the opposite park heading.
+        checkParkPastFlower(FieldMap.at(8, 8, Math.toRadians(91)));
+    }
+
+    private static void checkParkPastFlower(Pose start) {
+        SimRobot sim = new SimRobot(start);
+        Router.Route route = Router.route(start, FieldMap.park(start.heading()));
+        Command drive = sim.robot.drive.follow(PlannedRoutine.path(route));
+        FieldMap.Box flower = FieldMap.Box.fromWalls(44.5, 49.5, 0, 5);
+        drive.schedule();
+        assertTrue(sim.cycleUntil(() -> {
+            FieldMap.Box robot = FieldMap.footprint(sim.pose());
+            assertFalse("clipped flower at " + sim.pose(), robot.overlaps(flower));
+            assertFalse(onAHive(sim.pose()));
+            return !drive.isScheduled();
+        }, 8000));
+        assertTrue(GameRules.parked(FieldMap.footprint(sim.pose())));
+    }
+
+    @Test
     public void missedTurnSkipsTheSweepInsteadOfDrivingIntoTheWall() {
         FieldMap.Pickup line = FieldMap.pickups().get(0);
         Pose shot = FieldMap.shotSpots().get(0).pose;

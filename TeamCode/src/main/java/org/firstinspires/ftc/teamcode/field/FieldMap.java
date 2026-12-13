@@ -72,8 +72,8 @@ public final class FieldMap {
     public static final Box LOADING_ZONE = Box.fromWalls(96, 120, 0, 11);
 
     /**
-     * What the planner must not drive into: both HIVES. The team has driven under ours square
-     * on one line, but a planner that turns on the way could not, so it goes round.
+     * Fixed obstacles. The adjustable flower is read separately by Router.
+     * Routes go around the HIVEs because a turning robot cannot pass underneath.
      */
     public static final List<Box> KEEP_OUT =
             Collections.unmodifiableList(Arrays.asList(OUR_HIVE, THEIR_HIVE));
@@ -207,6 +207,13 @@ public final class FieldMap {
     // 2.5 in from the alliance wall (the team's measurement), so its edge is about 5 in out.
     // Collected facing the alliance wall, driving straight in from NEAR_FLOWER_FROM_*.
     public static double NEAR_FLOWER_BACK_WALL_IN = 47;
+
+    /** Approximate 5 in footprint against the wall. Follow the Panels pickup location. */
+    public static Box nearFlower() {
+        return Box.fromWalls(NEAR_FLOWER_BACK_WALL_IN - 2.5, NEAR_FLOWER_BACK_WALL_IN + 2.5,
+                0, 5);
+    }
+
     /**
      * Where the robot's centre stops, facing the alliance wall: half the robot's length (7.7)
      * plus the flower's edge (5) plus 0.3, so the front stops where it does at the far flower.

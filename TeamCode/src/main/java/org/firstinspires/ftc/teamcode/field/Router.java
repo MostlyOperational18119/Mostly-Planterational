@@ -7,11 +7,11 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * The shortest way between two places that keeps the robot clear of {@link FieldMap#KEEP_OUT},
+ * The shortest way between two places that keeps the robot clear of the HIVEs and alliance-wall flower,
  * as straight legs. Pure geometry, no SDK: tier-1 testable.
  *
  * <p>Each keep-out is grown by the robot's radius plus {@link FieldMap#CLEARANCE_IN}, so the
- * robot can turn anywhere along the way without a corner reaching a HIVE. The shortest route
+ * robot can turn anywhere along the way without a corner reaching an obstacle. The shortest route
  * round convex obstacles bends only at their corners, so the candidates are the grown boxes'
  * corners (those inside the field and outside every other box), and a search over that handful
  * of points finds it. A few points and a few dozen segment tests: microseconds, cheap enough to
@@ -41,6 +41,10 @@ public final class Router {
         double grow = FieldMap.robotRadius() + FieldMap.CLEARANCE_IN;
         List<FieldMap.Box> boxes = new ArrayList<>();
         for (FieldMap.Box b : FieldMap.KEEP_OUT) boxes.add(b.grown(grow));
+
+        // Give the intake extra room as the follower rounds the flower on the way to park.
+        // The deliberate pickup runs separately, from the staging pose outside this box.
+        boxes.add(FieldMap.nearFlower().grown(grow + 3));
 
         List<double[]> nodes = new ArrayList<>();
         nodes.add(new double[]{from.x(), from.y()});
@@ -83,7 +87,7 @@ public final class Router {
 
         List<Pose> points = new ArrayList<>();
         if (Double.isInfinite(dist[1])) {
-            // Boxed in (cannot happen with the field's two HIVES): go straight, the best there is.
+            // Boxed in (unexpected with the default field layout): go straight, the best there is.
             points.add(from);
             points.add(to);
             return new Route(points, from.distance(to));
