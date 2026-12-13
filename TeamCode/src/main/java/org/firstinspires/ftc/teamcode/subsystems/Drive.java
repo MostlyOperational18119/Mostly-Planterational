@@ -16,6 +16,7 @@ import com.pedropathing.utils.Angle;
 import org.firstinspires.ftc.teamcode.util.AimController;
 import org.firstinspires.ftc.teamcode.util.Subsystem;
 
+import java.util.function.Consumer;
 import java.util.function.DoubleSupplier;
 
 /**
@@ -124,6 +125,19 @@ public class Drive implements Subsystem {
         return owned(Command.build()
                 .setStart(() -> follower.follow(path))
                 .setDone(() -> !follower.isBusy()));
+    }
+
+    /** Like follow, but stop without holding as soon as the pickup is close enough. */
+    public CommandBuilder followUntilNear(Path path, Pose goal, double toleranceIn,
+                                          Consumer<EndCondition> onEnd) {
+        return Command.build()
+                .setStart(() -> follower.follow(path))
+                .setDone(() -> pose().distance(goal) <= toleranceIn || !follower.isBusy())
+                .setEnd(end -> {
+                    follower.stop();
+                    onEnd.accept(end);
+                })
+                .requiring(this);
     }
 
     /**

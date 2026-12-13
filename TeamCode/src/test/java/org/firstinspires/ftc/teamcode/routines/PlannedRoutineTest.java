@@ -27,6 +27,53 @@ public class PlannedRoutineTest {
     }
 
     @Test
+    public void backWallSweepStopsInsideToleranceAndStaysStoppedDuringIntakeDwell() {
+        FieldMap.Pickup line = FieldMap.pickups().get(0);
+        assertEquals(line.from.x(), line.to.x(), 1e-6);
+        assertTrue(FieldMap.footprint(line.to).xMin >= 2.5);
+        SimRobot sim = new SimRobot(line.from);
+        List<String> reports = new ArrayList<>();
+        Command collect = PlannedRoutine.collect(sim.robot, line, reports::add);
+        collect.schedule();
+        assertTrue(sim.cycleUntil(() -> !reports.isEmpty(), 8000));
+        assertTrue(reports.toString(), reports.get(0).contains("in range"));
+        assertTrue(sim.pose().distance(line.to) <= PlannedRoutine.LINE_STOP_TOLERANCE_IN);
+        sim.cycles(3);  // apply the stop, then disturb the pose to expose any active hold
+        assertFalse(sim.drivetrain.isCommandingMotion());
+        assertTrue(collect.isScheduled());
+        assertTrue(sim.intakeMotor.power() != 0);
+        sim.follower.setPose(new Pose(line.to.x(), line.to.y() - 3, line.to.heading()));
+        sim.cycles(10);
+        assertFalse(sim.drivetrain.isCommandingMotion());
+        assertTrue(sim.cycleUntil(() -> !collect.isScheduled(), 1500));
+        assertEquals(0, sim.intakeMotor.power(), 0);
+    }
+
+    @Test
+    public void aTimedOutSweepAlsoStopsAndReportsTheMiss() {
+        FieldMap.Pickup line = FieldMap.pickups().get(0);
+        SimRobot sim = new SimRobot(line.from);
+        List<String> reports = new ArrayList<>();
+        double factor = PlannedRoutine.DRIVE_TIMEOUT_FACTOR;
+        double slack = PlannedRoutine.DRIVE_SLACK_MS;
+        Command collect;
+        try {
+            PlannedRoutine.DRIVE_TIMEOUT_FACTOR = 0;
+            PlannedRoutine.DRIVE_SLACK_MS = 100;
+            collect = PlannedRoutine.collect(sim.robot, line, reports::add);
+        } finally {
+            PlannedRoutine.DRIVE_TIMEOUT_FACTOR = factor;
+            PlannedRoutine.DRIVE_SLACK_MS = slack;
+        }
+        collect.schedule();
+        assertTrue(sim.cycleUntil(() -> !reports.isEmpty(), 1500));
+        assertTrue(reports.toString(), reports.get(0).contains("timeout"));
+        sim.cycles(3);
+        assertFalse(sim.drivetrain.isCommandingMotion());
+        assertTrue(sim.cycleUntil(() -> !collect.isScheduled(), 1500));
+    }
+
+    @Test
     public void aBuiltPathArrivesFacingTheGoal() {
         Pose start = FieldMap.Start.SCORING.pose(), spot = FieldMap.shotSpots().get(1).pose;
         SimRobot sim = new SimRobot(start);

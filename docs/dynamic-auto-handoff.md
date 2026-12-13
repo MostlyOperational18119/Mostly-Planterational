@@ -44,6 +44,12 @@ Where to place the robot for each start, drawn to scale:
 2. **Measure the timings it plans with.** After the audience preload, look for
    `COLLECT at back-wall line`. If the header says `intake + park`, the planner expects to
    carry pollen into TeleOp. It checks the clock again after intake and shoots if time permits.
+   - After the back-wall sweep, the next plan shows `Back-wall line` and the estimated
+     distance to the endpoint. Expect `in range` within 1.5 in, then 0.5 s of intake with
+     the drive stopped. `timeout` means the routine cut the drive short. `follower ended`
+     means Pedro finished outside tolerance. For remote diagnosis, photograph the final
+     status and note whether the intake reached the last piece. The sweep now runs parallel
+     to the wall with the robot centre 10 in out.
    - `ShootingRoutines.PRELOAD_FEED_MS` (5000) and `FIELD_FEED_MS` (6500): how long feeding
      3 or 4 pollen really takes. The feed always runs for the whole time, so too long wastes it.
    - `Planner.DRIVE_IN_PER_S` (30): the average speed over a route, starts and stops included.

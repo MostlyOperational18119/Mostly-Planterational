@@ -181,10 +181,10 @@ public final class FieldMap {
     }
 
     // The back-wall line: the pollen along the back wall toward the alliance wall, collected
-    // facing the alliance wall (AutoPaths' "collect 4", unchanged).
-    public static double LINE_FROM_BACK_WALL_IN = 9;
+    // facing the alliance wall. Keep the centre 10 in out for 2.875 in of side clearance.
+    public static double LINE_FROM_BACK_WALL_IN = 10;
     public static double LINE_START_FROM_ALLIANCE_WALL_IN = 60;
-    public static double LINE_END_FROM_BACK_WALL_IN = 7.5;
+    public static double LINE_END_FROM_BACK_WALL_IN = 10;
     public static double LINE_END_FROM_ALLIANCE_WALL_IN = 13;
     public static double LINE_SPEED_IN_PER_S = 20;
     public static int LINE_EXPECTED = 4;

@@ -53,6 +53,9 @@ public final class PlannedRoutine {
     public static double DRIVE_TIMEOUT_FACTOR = 1.5;
     public static double DRIVE_SLACK_MS = 1000;
 
+    /** Stop the back-wall sweep on first entry, without settling against the corner. */
+    public static double LINE_STOP_TOLERANCE_IN = 1.5;
+
     /** Where along a drive the robot may start turning (fraction of its length): not at a wall. */
     public static double TURN_FROM = 0.15;
     /** ...and by when the turn is done, so it arrives already facing the goal. */
@@ -74,6 +77,7 @@ public final class PlannedRoutine {
     private boolean finished;
     /** Set by the shot's decision, read when the shot step ends. */
     private Boolean shot;
+    private String lineResult = "";
 
     private PlannedRoutine(Robot r, Alliance alliance, double deadlineMs,
                            Consumer<Boolean> onDecided) {
@@ -161,7 +165,7 @@ public final class PlannedRoutine {
         situation.elapsedMs = (System.nanoTime() - startNanos) / 1e6;
         situation.deadlineMs = deadlineMs;
         plan = Planner.decide(situation);
-        onPlan.accept(String.format("%.1fs: %s", situation.elapsedMs / 1000, plan));
+        onPlan.accept(String.format("%.1fs: %s", situation.elapsedMs / 1000, plan) + lineResult);
         step = commandFor(plan);
         step.start();
     }
@@ -180,24 +184,31 @@ public final class PlannedRoutine {
                                 }));
             case COLLECT:
                 FieldMap.Pickup pickup = p.pickup;
-                Path along = Paths.line(pickup.from, pickup.to).constant(pickup.from)
-                        // In in/s; maxPathSpeed, by contrast, is a fraction of top speed.
-                        .with(Constants.foresightConfig.maxVelocityConstraint
-                                .at(pickup.speedInPerS));
-                double alongMs = Planner.collectMs(pickup);
-                return Groups.sequential(
-                        drive,
-                        pickup.flower ? r.intake.setFlower() : Commands.instant(() -> {}),
-                        Groups.deadline(
-                                Groups.sequential(
-                                        Timeouts.limit(r.drive.follow(along),
-                                                alongMs * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS),
-                                        Commands.waitMs(Planner.dwellMs(pickup))),
-                                r.intake.collect()),
-                        pickup.flower ? r.intake.setWall() : Commands.instant(() -> {}));
+                return Groups.sequential(drive, collect(r, pickup, result -> lineResult = "\n" + result));
             default:
                 return drive;
         }
+    }
+
+    /** Run the pickup leg and keep the intake running through the dwell. */
+    static Command collect(Robot r, FieldMap.Pickup pickup, Consumer<String> report) {
+        Path along = Paths.line(pickup.from, pickup.to).constant(pickup.from)
+                .with(Constants.foresightConfig.maxVelocityConstraint.at(pickup.speedInPerS));
+        double tolerance = LINE_STOP_TOLERANCE_IN;
+        Command sweep = pickup.flower ? r.drive.follow(along)
+                : r.drive.followUntilNear(along, pickup.to, tolerance, end -> {
+                    double error = r.drive.pose().distance(pickup.to);
+                    String reason = end != EndCondition.NATURALLY ? "timeout"
+                            : error <= tolerance ? "in range" : "follower ended";
+                    report.accept(String.format("Back-wall line: %s, %.1f in left", reason, error));
+                });
+        double timeout = Planner.collectMs(pickup) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS;
+        Command intake = Groups.deadline(
+                Groups.sequential(Timeouts.limit(sweep, timeout), Commands.waitMs(Planner.dwellMs(pickup))),
+                r.intake.collect());
+        return pickup.flower
+                ? Groups.sequential(r.intake.setFlower(), intake, r.intake.setWall())
+                : intake;
     }
 
     /**
