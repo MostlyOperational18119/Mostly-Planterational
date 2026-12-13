@@ -24,14 +24,8 @@ import org.firstinspires.ftc.teamcode.util.Timeouts;
  * <p>Intake motor: hold right bumper to collect, left bumper to eject (eject wins if both are
  * held).
  *
- * <p>Intake servos, one press each ({@link org.firstinspires.ftc.teamcode.subsystems.Intake}'s
- * instant commands). None of them stops the intake motor, so they work while collecting:
- * <ul>
- *   <li>D-pad left: flower ({@code setFlower}) — ramp down, intake servo up.</li>
- *   <li>D-pad right: wall ({@code setWall}) — ramp up, intake servo up.</li>
- *   <li>D-pad up: nectar ({@code setForNectar}).</li>
- *   <li>D-pad down: pollen ({@code setForPollen}).</li>
- * </ul>
+ * <p>D-pad up/down raises or lowers the ramp. Left raises the intake. Tap right for pollen
+ * or hold B and tap right for nectar. The two servos move independently while collecting.
  *
  * <p>It still builds the whole robot ({@code Robot.fromHardwareMap}), so the robot
  * configuration must name every device, {@code "transfer"} and {@code "outtake"} included,
@@ -50,6 +44,7 @@ public class NoShootTeleOp extends LinearOpMode {
 
         Robot robot = Robot.fromHardwareMap(hardwareMap)
                 .withTelemetry(PanelsTelemetry.INSTANCE.getTelemetry(), telemetry);
+        robot.withStatus(() -> IntakeControls.GUIDE);
         robot.follower.setPose(Pose.zero());
 
         // Built once, before the match: it reads the gamepad through suppliers each cycle.
@@ -60,10 +55,7 @@ public class NoShootTeleOp extends LinearOpMode {
                 true);
         Command collect = robot.intake.collect();
         Command eject = robot.intake.eject();
-        Command setWall = robot.intake.setWall();
-        Command setFlower = robot.intake.setFlower();
-        Command nectar = robot.intake.setForNectar();
-        Command pollen = robot.intake.setForPollen();
+        IntakeControls intakeControls = new IntakeControls(robot.intake);
 
         while (opModeInInit()) {
             robot.initCycle();
@@ -79,14 +71,7 @@ public class NoShootTeleOp extends LinearOpMode {
             if (gamepad1.aWasPressed() && Constants.canFollowPaths()) {
                 Timeouts.limit(robot.drive.turnTo(0), SNAP_TIMEOUT_MS).schedule();
             }
-            // Flower or wall: where the ramp sits is the driver's call.
-            if (gamepad1.dpadRightWasPressed()) {setWall.schedule();}
-            if (gamepad1.dpadLeftWasPressed()) {setFlower.schedule();}
-
-            // Pollen or nectar: the driver picks which is being collected.
-            if (gamepad1.dpadUpWasPressed()) {nectar.schedule();}
-            if (gamepad1.dpadDownWasPressed()) {pollen.schedule();}
-
+            intakeControls.update(gamepad1);
             // Eject first: on its release it cancels before collect reschedules, so letting go
             // of eject while still holding collect drops straight back into collecting.
             whileHeld(eject, gamepad1.left_bumper);
