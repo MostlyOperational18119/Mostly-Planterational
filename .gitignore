@@ -79,3 +79,6 @@ lint/generated/
 lint/outputs/
 lint/tmp/
 # lint/reports/
+
+# Private Onshape exports, including archives and external textures
+/simulation/cad/
