@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 from footprint import INCH
-from launcher import Launcher
+from launcher import SLOTS, Launcher
 
 PIVOTS = ((72, 84.75, 43.95), (72, 59.25, 43.95))
 LIMIT = math.radians(30)
@@ -112,7 +112,7 @@ class Game:
     def __init__(self, data, intake):
         self.intake = intake
         self.d = data
-        self.launcher = Launcher(PIECES["Pollen"][1] * 0.45359237)
+        self.launcher = Launcher(data)
         # The last bodies in game_xml are two hinges followed by free pieces.
         n = len(START)
         self.angles = data.qpos[-7 * n - 2 : -7 * n]
@@ -159,14 +159,29 @@ class Game:
             return False
         return False
 
-    def next_pollen(self):
-        if self.held and START[self.held[0]][0] == "Pollen":
-            return self.held[0]
-        return None
-
-    def store(self, i):
+    def store(self, i, preload=False):
+        # Nectar is wider than this Pollen channel. Keep its old abstract
+        # storage and prevent Pollen behind it from bypassing the blockage.
+        if START[i][0] != "Pollen":
+            self.held.append(i)
+            self.place(i, (5 * i, -20, 1.8))
+            return True
+        if any(START[j][0] != "Pollen" for j in self.held):
+            return False
+        # Seed preloads along the channel. New pickups enter only at
+        # the mouth, with the chassis velocity at that point.
+        x, y, a = self.d.qpos[:3]
+        u, z = SLOTS[len(self.held) if preload else -1]
+        offset = np.array([u * math.cos(a), u * math.sin(a)])
+        pos = np.array([x / INCH + offset[0], y / INCH + offset[1], z])
+        if any(np.linalg.norm(self.balls[j, :3] / INCH - pos) < 2.8 for j in self.held):
+            return False
         self.held.append(i)
-        self.place(i, (5 * i, -20, PIECES[START[i][0]][0] / 2))
+        self.place(i, pos)
+        self.velocities[i, :2] = self.d.qvel[:2] + self.d.qvel[2] * INCH * np.array(
+            [-offset[1], offset[0]]
+        )
+        return True
 
     def preload(self, count):
         for i in sorted(self.supply):
@@ -174,20 +189,18 @@ class Game:
                 break
             if START[i][0] == "Pollen" and (START[i][1][1] > 144) == (self.alliance == "red"):
                 self.supply.remove(i)
-                self.store(i)
+                self.store(i, preload=True)
                 count -= 1
 
     def transfer(self, power):
-        # Handoff to the internal queue once the moving intake engages a piece.
-        # Park held free bodies on an unused strip of floor outside the arena.
+        # Intake capture and manual ejection remain discrete handoffs.
         x, y, a = self.d.qpos[:3]
         origin = np.array([x, y]) / INCH
         forward = np.array([math.cos(a), math.sin(a)])
         if power > 0 and len(self.held) < 4:
             i = self.intake.pickup(self)
-            if i is None:
+            if i is None or not self.store(i):
                 return
-            self.store(i)
         elif power < 0 and self.held:
             i = self.held[-1]
             roller = self.d.geom("rubber").xpos[:2] / INCH
@@ -220,6 +233,8 @@ class Game:
         positions = self.balls[:, :3] / INCH
         x, y, a = self.d.qpos[:3]
         for j, i in enumerate(self.held):
+            if START[i][0] == "Pollen":
+                continue
             u, v = (j % 2) * 4 - 3, (j // 2) * 4 - 2
             positions[i] = (
                 x / INCH + u * math.cos(a) - v * math.sin(a),

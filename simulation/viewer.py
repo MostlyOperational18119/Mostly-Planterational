@@ -13,6 +13,7 @@ import numpy as np
 
 from game import PIECES, START
 from intake import outlines
+from launcher import WHEELS
 
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"  # stdout carries the physics protocol
 import pygame as pg
@@ -91,6 +92,8 @@ class Viewer:
                 pg.K_5: "shot",
                 pg.K_6: "intake",
             }
+            if "rotors" in self.meta:
+                modes[pg.K_7] = "feed"
             if event.key in modes:
                 self.map = False
                 camera.preset(modes[event.key])
@@ -189,7 +192,8 @@ class Viewer:
             self.text(
                 28,
                 720,
-                "Drag to orbit     Scroll to zoom     C  Collision outlines     Tab  Map / 3D",
+                "Drag to orbit     Scroll to zoom     C  Outlines     Tab  Map / 3D"
+                + ("     7  Feed cutaway" if "rotors" in self.meta else ""),
                 18,
                 MUTED,
             )
@@ -263,7 +267,7 @@ class Viewer:
             hints = (
                 [
                     "Space    Play / pause",
-                    "Left / right    Step 0.1 s",
+                    "Arrows   0.1 s      , / .   One frame",
                     "Click timeline to seek",
                     "Home    Restart",
                     "Esc    Close",
@@ -440,6 +444,10 @@ def replay(path):
                 meta["mechanism"] = data["mechanism"]
                 if meta["mechanism"].shape != (len(rows), 3):
                     raise ValueError("Mismatched intake recording")
+            if "rotors" in data:
+                meta["rotors"] = data["rotors"]
+                if meta["rotors"].shape != (len(rows), len(WHEELS)) or "outtake" not in data:
+                    raise ValueError("Mismatched rotor recording")
             if "outtake" in data:
                 meta["outtake"] = data["outtake"]
                 if meta["outtake"].shape != (len(rows), 6):
@@ -465,6 +473,12 @@ def replay(path):
                     playing = not playing
                 if event.key == pg.K_HOME:
                     t = 0
+                if event.key in (pg.K_COMMA, pg.K_PERIOD):
+                    playing = False
+                    if event.key == pg.K_COMMA:
+                        t = times[max(0, bisect.bisect_left(times, t) - 1)]
+                    else:
+                        t = times[min(len(times) - 1, bisect.bisect_right(times, t))]
                 if event.key in (pg.K_LEFT, pg.K_RIGHT):
                     playing = False
                     t += 0.1 if event.key == pg.K_RIGHT else -0.1

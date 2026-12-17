@@ -44,6 +44,7 @@ The robot always drives relative to its own heading, regardless of the view.
 | 4 | Orbit the HIVE pivots |
 | 5 | Side view along the shot trajectory |
 | 6 | Close-up of the front intake and ramp |
+| 7 | Transfer and launcher cutaway for new recordings and live runs |
 | Left drag / scroll | Orbit / zoom |
 | C | Show the recorded collision outlines through the 3D models |
 | Tab | Switch between 3D and the overhead map |
@@ -95,9 +96,12 @@ For loose Pollen, keep the ramp up and press **Right** to lower the roller.
 Use **B + Right** for your alliance's Nectar. Hold **R** to collect or **F**
 to eject. Loose pieces need physical contact with the spinning roller at the
 matching height. Flower pickup uses the deployed lip's proximity to the base
-of the stack and the raised roller. A timed handoff moves captured pieces
-into a four-piece queue. The model omits flexible tubing deformation and
-detailed internal transfer contacts.
+of the stack and the raised roller. Intake capture places a Pollen at the
+transfer entrance only when there is room, with a minimum of 180 ms between
+pickups. Preloads start in the channel. From there, each Pollen is a free
+MuJoCo body, including while held against the gate. Manual ejection still
+places a piece outside the intake. Nectar storage remains abstract and
+prevents further Pollen entering until the Nectar is ejected.
 
 The servo readouts show Java commands. The viewport shows measured hinge
 angles relative to the CAD pose. The map and **C** overlay show the moving
@@ -203,29 +207,44 @@ Use `--start X Y` and `--heading DEGREES` to vary the shot (0 faces +X).
 into the robot. The default is three for shoot and zero otherwise. Try
 `--rpm 2300 --label reference` to override the Java target for a trial.
 
-The simulator returns flywheel speed to the fake motor encoder every cycle.
-Java runs Outtake, ShootingRoutines.feed, Transfer, OutGate and Intake. The
-gate opens after the Java speed and settle checks. Pollen leaves the front
-of the queue with the robot's linear and rotational velocity plus the
-wheel-driven launch velocity. The ball leaves tangent to the hood toward
-the intake, opposite the Limelight mount. Heading zero shoots along +X.
-The launcher has no target input. To deliberately shoot away from the red
-HIVE, try `./simulation/run shoot --heading 180 --label away`. Nectar at the front blocks shooting. Each
-release removes energy from the wheel. MuJoCo handles gravity, collisions
-and tray motion, with approximate quadratic drag during flight.
+Press **7** to watch the simulated mechanism through the side plate.
+The blue transfer surfaces feed Pollen around the bend to the red stop.
+The orange flywheel and teal counter-rollers pinch each ball. The white
+stripes follow the measured shaft angles. In replay use **,** and **.**
+to inspect individual samples. Press **5** for the flight. Older replays
+retain the recorded trajectories and lack the shaft data for the cutaway.
+
+The simulator returns the flywheel joint speed to the fake encoder each
+cycle. Java runs Outtake, ShootingRoutines.feed, Transfer, OutGate and Intake.
+After the speed and settle checks, Java commands the gate open. The stop
+takes time to retract and can deflect under load. A Pollen already past it
+can still launch after a cancellation.
+
+Friction with the driven surfaces accelerates and spins the ball and slows
+the wheels. Contact determines the exit speed, angle and interval between
+shots. The counter counts upward crossings at 12 inches above the floor.
+MuJoCo continues the flight with gravity, collisions and approximate
+quadratic drag. Heading zero points the intake along +X. Try
+`./simulation/run shoot --heading 180 --label away` to shoot away from the
+red HIVE.
 
 ### Calibration limits
 
-- The measured free speed is 4,350 RPM at 12 V. The Java shot table is
-  empty. The 0.63 ball-to-rim speed ratio was chosen to reproduce a reported
-  2,300 RPM score near 42 inches. Java currently targets 2,450 RPM.
-- The 72 mm Rhino wheel axle is 9.13 inches high in the current robot GLB.
-  Older notes put it at 14.5 inches. The model uses the GLB and a 66.7°
-  exit estimate from the hood notes. Verify both on the plated robot.
-- Motor response, effective inertia, energy losses, 120 ms gate travel and
-  250 ms feed interval are estimates in launcher.py. Projectile spin, detailed
-  flywheel contact and gate mesh animation are outside this model.
-  Use field video and logged RPM before relying on predicted shot ranges.
+- The cutaway shows simplified collision geometry. Overlapping blue rollers
+  approximate the moving belt and tubing. The real servo linkage is represented
+  by a sliding stop with a provisional 120 ms stroke. The intake handoff
+  omits the funnel and flexible tubing deformation.
+- The 72 mm Rhino axle is 9.13 inches high in the current GLB. Older notes
+  put it at 14.5 inches. The 4.40 inch hood ends at 23.3° above horizontal.
+  The nominal CAD gap is too wide to squeeze Pollen. The simulated
+  counter-rollers leave an estimated 2.60 inch gap for a 2.80 inch ball.
+  Soft contacts approximate compression of the tread and shell.
+- Free speed is 4,350 RPM at 12 V. The counter-rollers use the team's 3:2
+  gearing. Motor response, inertia, friction and torque limits are estimates
+  in launcher.py. The shot table is empty and Java targets 2,450 RPM.
+  Compare logged RPM droop, feed timing and high-speed side video before
+  trusting predicted shot ranges or jam rates. Spin affects contact, while
+  aerodynamic lift is omitted.
 
 ## Try a HIVE tip
 
@@ -281,12 +300,13 @@ forward, left and counterclockwise stick inputs from -1 to 1.
 
 The map shows the collision footprint in teal, the sensed pose in gold when
 odometry errors are enabled, and contacts in red. Space pauses, left/right step
-by 0.1 s, Home restarts and clicking the timeline seeks. Runs save a CSV, matching JSON and a compressed `.game.npz` file in the ignored
+by 0.1 s, comma/period step one recorded frame, Home restarts and clicking the timeline seeks. Runs save a CSV, matching JSON and a compressed `.game.npz` file in the ignored
 simulation/runs directory. Keep all three files together. Each game frame contains
 red and blue hinge angles in radians, the held count and XYZ centres in inches
 in game.py START order. New recordings also have an `outtake` array containing
 measured RPM, target RPM, motor power, transfer power, modeled gate position
-and cumulative shots released. The `mechanism` array holds the arm angle,
+and cumulative shots released. The `rotors` array holds shaft angles in radians
+for the flywheel, counter-rollers and transfer surfaces. The `mechanism` array holds the arm angle,
 ramp angle and roller spin in radians for each frame. Older two-file replays show the initial field layout.
 A repeat replaces the same named run. Use --label to keep separate trials.
 Metadata includes the projected robot outline, so keep CAD-derived runs private.
@@ -319,7 +339,8 @@ devices. It returns normalized drive commands and intake, transfer, gate and fly
 Desktop input bindings exercise subsystem commands directly. Android OpMode
 lifecycle and the full DriveTeleOp are outside this harness. Existing Java unit tests retain their fast SimForesight model.
 
-MuJoCo advances a planar rigid body in 2 ms increments. Controller time is
+MuJoCo advances the planar chassis and 3D pieces in 2 ms increments,
+using 0.5 ms substeps while Pollen passes through the launcher. Controller time is
 real elapsed time, with a nominal 5 ms loop. A stall over 50 ms drops excess
 physics time. Repeated runs can vary slightly. The field uses approximate solid
 keep-outs for both HIVEs and boxes measured from Flower Layer B for all four flowers. Full-power translation

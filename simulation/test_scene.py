@@ -10,6 +10,7 @@ import numpy as np
 from assets3d import material_color
 from footprint import instances
 from intake import LIP, ROLLER
+from launcher import WHEELS
 from scene import Camera, Scene, intake_transforms, pose, wheel_step
 from world import BOXES, INCH, Field, footprint
 
@@ -88,6 +89,8 @@ class SceneTest(unittest.TestCase):
     def test_procedural_view_without_private_files(self, _load):
         meta = {
             "boxes": BOXES,
+            "rotors": np.array([[0.0] * len(WHEELS), [1.0] * len(WHEELS)]),
+            "outtake": [(0, 0, 0, 0, 0.76, 0), (0, 0, 0, 0, 0.50, 0)],
             "mechanism": [(2, 2.1, 0), (0, -0.235, 1)],
             "hull": (footprint("measured") / INCH).tolist(),
             "delay_ms": 0,
@@ -103,6 +106,10 @@ class SceneTest(unittest.TestCase):
         pixels = scene.draw(rows, 0)
         self.assertEqual(len(pixels), 160 * 120 * 4)
         self.assertGreater(np.frombuffer(pixels, dtype=np.uint8)[::4].std(), 5)
+        scene.camera.preset("feed")
+        closed = scene.draw(rows, 0)
+        self.assertNotEqual(closed, scene.draw(rows * 2, 1))
+        self.assertEqual(closed, scene.draw(rows, 0))
         scene.camera.preset("intake")
         raised = scene.draw(rows, 0)
         self.assertNotEqual(raised, scene.draw(rows * 2, 1))

@@ -1,10 +1,12 @@
 """Orbit camera and offscreen OpenGL rendering for live driving and replays."""
 
+import itertools
 import math
 
 import moderngl as gl
 import numpy as np
 
+import launcher
 from assets3d import FIELD, ROBOT, load
 from game import PIECES, PIVOTS, REST, START, TRAY
 from intake import LIP, PIVOT, RADIUS, ROLLER, outlines
@@ -211,6 +213,7 @@ class Camera:
     def preset(self, mode):
         self.mode = mode
         self.yaw, self.pitch, self.distance = {
+            "feed": (-1.48, 0.14, 17.5),
             "intake": (1.8, 0.44, 32),
             "shot": (1.85 if self.alliance == "red" else 1.85 + math.pi, 0.17, 96),
             "hive": (2.45, 0.95, 82),
@@ -224,17 +227,20 @@ class Camera:
         self.pitch = np.clip(self.pitch + dy * 0.008, 0.10, 1.55)
 
     def zoom(self, ticks):
-        self.distance = np.clip(self.distance * 0.88**ticks, 22, 350)
+        minimum = 8 if self.mode == "feed" else 22
+        self.distance = np.clip(self.distance * 0.88**ticks, minimum, 350)
 
     def transform(self, x, y, heading, aspect):
         target = np.array([72, 67, 6] if self.mode == "field" else [x, y, 5])
         if self.mode == "hive":
             target = np.array([72, 72, 44])
+        if self.mode == "feed":
+            target = np.array([x + math.cos(heading), y + math.sin(heading), 7])
         if self.mode == "shot":
             target = np.array([x + 24 * math.cos(heading), y + 24 * math.sin(heading), 33])
         if self.mode == "intake":
             target = np.array([x - 5 * math.cos(heading), y - 5 * math.sin(heading), 5])
-        a = self.yaw + (heading if self.mode in ("chase", "intake") else 0)
+        a = self.yaw + (heading if self.mode in ("chase", "intake", "feed") else 0)
         r = math.cos(self.pitch)
         eye = target + self.distance * np.array(
             [r * math.cos(a), r * math.sin(a), math.sin(self.pitch)]
@@ -267,6 +273,37 @@ def axle(centre, angle):
     c, s = math.cos(angle), math.sin(angle)
     x, y, z = centre
     return np.array([[c, 0, s, x], [0, 1, 0, y], [-s, 0, c, z], [0, 0, 0, 1]])
+
+
+def feed_meshes():
+    """Cutaway of the simulated contact surfaces, in controller coordinates."""
+    steel = [0.16, 0.24, 0.33]
+    fixed = [box(3.8, 0, 7.6, 3.1, 1.78, 0.3, steel), box(7.9, 0, 0.2, 3.1, 1.5, 3, steel)]
+    for curve in (launcher.BEND, launcher.HOOD):
+        for (x, z), (u, w) in itertools.pairwise(curve):
+            link = box(0, 0, math.hypot(u - x, w - z) + 0.06, 0.26, -0.13, 0.26, steel)
+            transform = axle(((x + u) / 2, 0, (z + w) / 2), math.atan2(z - w, u - x))
+            link[:, :3] = link[:, :3] @ transform[:3, :3].T + transform[:3, 3]
+            fixed.append(link)
+    # Leave the near rail off so the entire ball path is visible.
+    fixed.append(box(2, 1.54, 12, 0.2, 1, 10, [0.05, 0.08, 0.12]))
+    yield np.vstack(fixed)
+    yield box(-3.5, 0, 2.9, 2, 7.03, 0.24, [1, 0.15, 0.04])
+    for j, (_, _, radius) in enumerate(launcher.WHEELS):
+        # A bright stripe tracks each shaft. The belt patches overlap, so
+        # stagger their visible end caps slightly to avoid coplanar faces.
+        h = 1 + 0.003 * j
+        color = (
+            [0.9, 0.25, 0.03] if j == 0 else [0.035, 0.44, 0.4] if j <= 3 else [0.04, 0.18, 0.39]
+        )
+        ring = [(radius * math.cos(a), radius * math.sin(a)) for a in np.linspace(0, math.tau, 33)]
+        vertices = []
+        for (x, z), (u, w) in itertools.pairwise(ring):
+            a, b, c, d = (x, -h, z), (x, h, z), (u, h, w), (u, -h, w)
+            vertices.extend([a, b, c, c, d, a, (0, -h, 0), a, d, (0, h, 0), c, b])
+        drum = np.column_stack((vertices, np.broadcast_to(color, (len(vertices), 3))))
+        mark = box(radius * 0.46, 0, radius * 0.84, 2 * h + 0.018, -0.04, 0.08, [0.87, 0.91, 0.95])
+        yield np.vstack((drum, mark))
 
 
 def simple_game():
@@ -403,6 +440,10 @@ class Scene:
             bodies = [field, robot["body"], *(robot[f"wheel{i}"] for i in range(4))]
             for key in ("arm", "roller", "ramp"):
                 bodies.append(robot.get(key, np.zeros((3, 6))))
+        self.rotors = meta.get("rotors")
+        self.feed_start = len(bodies)
+        if self.rotors is not None:
+            bodies.extend(feed_meshes())
         bodies.extend([parts["red"], parts["blue"], *(parts[k] for k in PIECES)])
         for data in bodies:
             vbo = ctx.buffer(np.asarray(data, dtype="f4"))
@@ -489,6 +530,16 @@ class Scene:
         if self.frames is not None:
             frame = self.frames[index]
             angles, positions = frame[:2], frame[3:].reshape(-1, 3)
+        cutaway = self.camera.mode == "feed" and self.rotors is not None
+        if cutaway:
+            robot = pose(x, y, a)
+            gate = self.meta["outtake"][index][4]
+            travel = (launcher.CLOSED - gate) / (launcher.CLOSED - launcher.OPEN)
+            bodies.extend([robot, robot @ pose(-travel * launcher.STROKE / launcher.INCH, 0, 0)])
+            for (u, z, _), spin in zip(launcher.WHEELS, self.rotors[index]):
+                bodies.append(robot @ axle((u, 0, z), spin))
+        elif self.rotors is not None:
+            bodies.extend([None] * (2 + len(launcher.WHEELS)))
         hive_start = len(bodies)
         for i, pivot in enumerate(PIVOTS):
             if self.cad_field:
@@ -507,7 +558,9 @@ class Scene:
             if i:
                 self.shadow.depth_attachment.use(0)
             program["camera"].write(view.T.astype("f4").tobytes())
-            for mesh, model in zip(self.meshes, bodies):
+            for j, (mesh, model) in enumerate(zip(self.meshes, bodies)):
+                if 0 < j < hive_start and (j >= self.feed_start) != cutaway:
+                    continue
                 program["model"].write(model.T.astype("f4").tobytes())
                 mesh[i].render()
         # Test against opaque pieces and ribs, leaving depth intact for contact shading.

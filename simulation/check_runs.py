@@ -110,6 +110,11 @@ class ControllerTest(unittest.TestCase):
         rows = run("shoot", "--alliance", "blue", label="blue-shots")
         with np.load(HERE / "runs/blue-shots-measured.game.npz") as data:
             frames, outtake = data["frames"], data["outtake"]
+            rotors = data["rotors"]
+        self.assertEqual(len(rows), len(rotors))
+        self.assertTrue(np.isfinite(rotors).all())
+        self.assertGreater(rotors[-1, 0], 0)
+        self.assertLess(rotors[-1, 1], 0)
         self.assertEqual(len(rows), len(outtake))
         rpm, target, power, transfer, gate, shots = outtake.T
         self.assertEqual(shots[-1], 3)
@@ -119,7 +124,8 @@ class ControllerTest(unittest.TestCase):
         self.assertGreater(target[first_feed], 0)
         self.assertLess(abs(rpm[first_feed] - target[first_feed]), 100)
         self.assertGreater(power.max(), 0.9)
-        self.assertTrue(np.allclose(gate[:first_feed], 0.76))
+        # The physical stop flexes slightly under the queued load.
+        np.testing.assert_allclose(gate[:first_feed], 0.76, atol=0.003)
         releases = np.flatnonzero(np.diff(shots) > 0) + 1
         self.assertTrue(np.all(gate[releases] < 0.53))
         self.assertAlmostEqual(gate[-1], 0.76, places=3)

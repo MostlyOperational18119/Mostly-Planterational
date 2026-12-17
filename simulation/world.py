@@ -14,6 +14,7 @@ import mujoco
 import numpy as np
 
 import intake as mechanism
+import launcher
 from footprint import INCH, measure, read_parts
 from game import DAMPING, Game, game_xml
 
@@ -111,6 +112,7 @@ class Field:
                 <geom name="chassis" mass="0" conaffinity="3" type="mesh" mesh="outline"/>
                 {mechanism.bodies()}
               </body>
+              {launcher.bodies()}
             </body>
             {game_xml()}
           </worldbody>
@@ -147,9 +149,16 @@ class Field:
         d.qfrc_applied[2] = YAW_INERTIA * max(-30, min(30, (turn * 6.28 - omega) / 0.085))
         self.intake.command(STEP, intake, servo, ramp)
         self.game.step(intake)
-        self.game.launcher.step(self.game, STEP, power, transfer, gate)
-        mujoco.mj_step(self.model, d)
-        return self.contacts()
+        # At 2,450 RPM the tread moves 18 mm in a normal tick. Resolve the
+        # pinch at 0.5 ms while keeping the same controller sample interval.
+        steps = 4 if any(self.game.balls[i, 2] > 7 * INCH for i in self.game.held) else 1
+        self.model.opt.timestep = STEP / steps
+        contacts = set()
+        for _ in range(steps):
+            self.game.launcher.step(self.game, STEP / steps, power, transfer, gate, intake)
+            mujoco.mj_step(self.model, d)
+            contacts.update(self.contacts())
+        return contacts
 
     def contacts(self):
         # Only the chassis and articulated intake collide with the named keep-outs.
@@ -219,6 +228,7 @@ def run(args):
         "alliance": args.alliance,
         "game": [],
         "outtake": [],
+        "rotors": [],
         "mechanism": [],
         "body": args.body,
         "boxes": BOXES,
@@ -237,6 +247,7 @@ def run(args):
         view = Viewer(meta)
     if args.live:
         import multiprocessing
+
         from viewer import watch_auto
 
         ctx = multiprocessing.get_context("spawn")
@@ -328,6 +339,7 @@ def run(args):
         meta["outtake"].append(
             (launcher.rpm, output[10], output[7], output[8], launcher.gate, launcher.shots)
         )
+        meta["rotors"].append(launcher.snapshot())
         meta["mechanism"].append(field.intake.snapshot())
         meta["game"].append(field.game.snapshot())
         rows.append(
@@ -343,7 +355,7 @@ def run(args):
         )
         if args.live and pipe.poll():
             if pipe.recv():
-                samples = {k: meta[k][sent:] for k in ("game", "outtake", "mechanism")}
+                samples = {k: meta[k][sent:] for k in ("game", "outtake", "mechanism", "rotors")}
                 status = {k: meta[k] for k in ("decisions", "parked", "result")}
                 pipe.send((rows[sent:], samples, status))
                 sent = len(rows)
@@ -371,6 +383,7 @@ def run(args):
         path.with_suffix(".game.npz"),
         frames=np.asarray(meta.pop("game")),
         mechanism=np.asarray(meta.pop("mechanism"), dtype="f4"),
+        rotors=np.asarray(meta.pop("rotors"), dtype="f4"),
         outtake=np.asarray(meta.pop("outtake"), dtype="f4"),
     )
     meta["game_version"] = 1
