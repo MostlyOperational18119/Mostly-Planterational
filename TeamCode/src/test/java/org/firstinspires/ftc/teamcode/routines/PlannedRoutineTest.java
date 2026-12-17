@@ -55,16 +55,38 @@ public class PlannedRoutineTest {
         Pose shot = FieldMap.shotSpots().get(0).pose;
         SimRobot sim = new SimRobot(shot);
         boolean[] missed = {false};
-        Command pickup = PlannedRoutine.stagedPickup(sim.robot, shot, line, 50,
-                result -> {}, () -> missed[0] = true);
+        List<String> reports = new ArrayList<>();
+        Command pickup = PlannedRoutine.linePickup(sim.robot, Router.route(shot, line.from), line, 50,
+                reports::add, () -> missed[0] = true);
         pickup.schedule();
         assertTrue(sim.cycleUntil(() -> {
             assertEquals(0, sim.intakeMotor.power(), 0);
             return !pickup.isScheduled();
         }, 1000));
         assertTrue(missed[0]);
+        assertTrue(reports.get(0).contains("alignment missed"));
+        assertTrue(reports.get(0).contains("heading"));
         sim.cycles(2);
         assertFalse(sim.drivetrain.isCommandingMotion());
+    }
+
+    @Test
+    public void tapeSweepDoesNotWaitForPerfectHold() {
+        FieldMap.Pickup line = FieldMap.pickups().get(0);
+        Pose from = new Pose(16, line.from.y(), line.from.heading());
+        SimRobot sim = new SimRobot(from);
+        Command pickup = PlannedRoutine.linePickup(sim.robot, Router.route(from, line.from), line,
+                3600, result -> {}, () -> {});
+        pickup.schedule();
+        // Simulate a chassis that cannot settle the final 1.2 inches of the strafe.
+        // This is inside the pickup envelope but outside the drive hold's 1-inch tolerance.
+        Pose stopped = new Pose(line.from.x() + 1.2, line.from.y(), line.from.heading());
+        assertTrue(sim.cycleUntil(() -> {
+            sim.localizer.setPose(stopped);
+            sim.drivetrain.stop();
+            return sim.intakeMotor.power() > 0;
+        }, 500));
+        pickup.cancel();
     }
 
     @Test
@@ -72,15 +94,17 @@ public class PlannedRoutineTest {
         Pose shot = FieldMap.shotSpots().get(0).pose;
         FieldMap.Pickup line = FieldMap.pickups().get(0);
         SimRobot sim = new SimRobot(shot);
-        Command approach = Planner.stageLineTurn(shot, line)
-                ? PlannedRoutine.lineApproach(sim.robot, shot, line.from)
-                : sim.robot.drive.follow(PlannedRoutine.path(Router.route(shot, line.from)));
-        approach.schedule();
-        assertTrue(sim.cycleUntil(() -> !approach.isScheduled(), 5000));
+        List<String> reports = new ArrayList<>();
+        Command pickup = PlannedRoutine.linePickup(sim.robot, Router.route(shot, line.from), line,
+                3600, reports::add, () -> {});
+        pickup.schedule();
+        assertTrue(sim.cycleUntil(() -> sim.intakeMotor.power() > 0 || !pickup.isScheduled(), 4500));
+        assertTrue(reports.toString(), sim.intakeMotor.power() > 0);
         assertTrue(sim.pose().distance(line.from) <= 1.5);
-        // The intake is on the shooting end. The tape runs toward +Y from the lane entry.
-        // SimForesight can finish a moving turn several degrees short (see aBuiltPathArrivesFacingTheGoal).
-        assertTrue("intake must face the tape at " + sim.pose(), Math.sin(sim.pose().heading()) > 0.99);
+        assertEquals(Math.PI / 2, sim.pose().heading(), Math.toRadians(5));
+        assertTrue(sim.cycleUntil(() -> sim.pose().y() > line.from.y() + 5, 1500));
+        assertTrue(sim.intakeMotor.power() > 0);
+        pickup.cancel();
     }
 
     @Test

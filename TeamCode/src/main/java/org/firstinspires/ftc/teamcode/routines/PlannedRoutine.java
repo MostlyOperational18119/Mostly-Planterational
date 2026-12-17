@@ -187,9 +187,10 @@ public final class PlannedRoutine {
     }
 
     private Command commandFor(Planner.Plan p) {
-        if (p.kind == Planner.Kind.COLLECT && Planner.stageLineTurn(situation.pose, p.pickup)) {
-            double budget = Planner.driveMs(p.route) + Planner.LINE_ALIGN_MS;
-            return stagedPickup(r, situation.pose, p.pickup,
+        if (p.kind == Planner.Kind.COLLECT && !p.pickup.flower) {
+            double budget = Planner.driveMs(p.route)
+                    + (Planner.stageLineTurn(situation.pose, p.pickup) ? Planner.LINE_ALIGN_MS : 0);
+            return linePickup(r, p.route, p.pickup,
                     budget * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS,
                     result -> pickupResult = "\n" + result, () -> missedPickup = true);
         }
@@ -219,15 +220,26 @@ public final class PlannedRoutine {
         }
     }
 
-    static Command stagedPickup(Robot r, Pose from, FieldMap.Pickup pickup, double timeoutMs,
+    static Command linePickup(Robot r, Router.Route route, FieldMap.Pickup pickup, double timeoutMs,
                                 Consumer<String> report, Runnable onMiss) {
+        Pose from = route.points.get(0);
+        Command approach = Planner.stageLineTurn(from, pickup)
+                ? lineApproach(r, from, pickup.from) : r.drive.follow(path(route));
+        // Foresight can remain busy correcting a usable pose, or finish a few degrees
+        // short and keep holding. Watch the actual pose throughout the same time budget.
+        Command entry = Groups.deadline(
+                Commands.waitUntil(() -> aligned(r.drive.pose(), pickup.from)), approach);
         return Groups.sequential(
-                Timeouts.limit(lineApproach(r, from, pickup.from), timeoutMs),
+                Timeouts.limit(entry, timeoutMs),
                 Commands.conditional(() -> aligned(r.drive.pose(), pickup.from),
                         collect(r, pickup, report, onMiss, () -> {}),
                         Commands.instant(() -> {
                             onMiss.run();
-                            report.accept("Back-wall line: alignment missed, skipping pickup");
+                            Pose pose = r.drive.pose();
+                            report.accept(String.format("Back-wall line: alignment missed, skipping pickup"
+                                            + " (dx %+.2f in, dy %+.2f in, heading %+.1f deg)",
+                                    pose.x() - pickup.from.x(), pose.y() - pickup.from.y(),
+                                    Math.toDegrees(Angle.normalizeSigned(pose.heading() - pickup.from.heading()))));
                         })));
     }
 
