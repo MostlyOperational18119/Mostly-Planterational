@@ -4,10 +4,12 @@ import math
 import unittest
 from unittest.mock import patch
 
+import mujoco
 import numpy as np
 
 from footprint import instances
-from scene import Camera, Scene, wheel_step
+from intake import LIP, ROLLER
+from scene import Camera, Scene, intake_transforms, pose, wheel_step
 from world import BOXES, INCH, Field, footprint
 
 
@@ -50,10 +52,22 @@ class SceneTest(unittest.TestCase):
             with self.subTest(start=start), self.assertRaisesRegex(ValueError, "intersects"):
                 Field(hull, start)
 
+    def test_mesh_centres_match_physics_at_intermediate_angles(self):
+        f = Field(footprint("measured"), (24, 24))
+        for _ in range(110):
+            f.step(0, 0, 0, 0.8, 0.87, ramp=0.75)
+
+        mujoco.mj_forward(f.model, f.data)
+        _, roller, ramp = intake_transforms(*f.intake.snapshot())
+        for key, transform, centre in (("rubber", roller, ROLLER), ("lip", ramp, LIP)):
+            position = (pose(*f.state()[:3]) @ transform @ [*centre, 1])[:3]
+            np.testing.assert_allclose(position, f.data.geom(key).xpos / INCH, atol=1e-6)
+
     @patch("scene.load", return_value=None)
     def test_procedural_view_without_private_files(self, _load):
         meta = {
             "boxes": BOXES,
+            "mechanism": [(2, 2.1, 0), (0, -0.235, 1)],
             "hull": (footprint("measured") / INCH).tolist(),
             "delay_ms": 0,
             "odom_scale": 1,
@@ -68,6 +82,11 @@ class SceneTest(unittest.TestCase):
         pixels = scene.draw(rows, 0)
         self.assertEqual(len(pixels), 160 * 120 * 4)
         self.assertGreater(np.frombuffer(pixels, dtype=np.uint8)[::4].std(), 5)
+        scene.camera.preset("intake")
+        raised = scene.draw(rows, 0)
+        self.assertNotEqual(raised, scene.draw(rows * 2, 1))
+        self.assertEqual(raised, scene.draw(rows, 0))
+        scene.camera.preset("follow")
         scene.overlay = True
         self.assertNotEqual(pixels, scene.draw(rows, 0))
 

@@ -30,6 +30,21 @@ def run(name, *args, label=None, expect_contact=False):
 
 
 class ControllerTest(unittest.TestCase):
+    def test_intake_cycle(self):
+        rows = run("intake", "--fail-on-contact")
+        with np.load(HERE / "runs/intake-measured.game.npz") as data:
+            held = data["frames"][:, 2]
+            lift, ramp, spin = data["mechanism"].T
+        self.assertEqual(len(rows), len(lift))
+        self.assertEqual(max(held), 4)
+        self.assertEqual(held[-1], 0)
+        self.assertLess(ramp[np.flatnonzero(held)[0]], 0)
+        self.assertGreater(lift[0], 1.9)
+        self.assertLess(abs(lift[-1]), 0.01)
+        self.assertGreater(ramp[-1], 2)
+        self.assertLess(min(np.diff(spin)), 0)
+        self.assertGreater(max(np.diff(spin)), 0)
+
     def test_planner_scoring_start(self):
         rows = run("auto", "--alliance", "blue", "--start", "scoring", label="auto-blue-scoring")
         path = HERE / "runs/auto-blue-scoring-measured.json"

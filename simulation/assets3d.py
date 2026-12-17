@@ -9,7 +9,7 @@ import DracoPy
 import fast_simplification
 import numpy as np
 
-from footprint import INCH, excluded_body, glb_header, instances
+from footprint import INCH, excluded_body, glb_header, instances, moving_part
 
 CAD = Path(__file__).parent / "cad"
 FIELD = CAD / "field-cad-step.step"
@@ -114,6 +114,7 @@ def geometry(file, robot):
         return xyz, rgb, centre
 
     wheels = {}
+    loose = []
     result = {None: []}
     for name, drive, index, matrix, group in instances(doc, moving_groups=True):
         if not robot and ("Glass 11in" in name or "187 pop rivet" in name):
@@ -135,14 +136,25 @@ def geometry(file, robot):
             if name.startswith(("am-5851:", "am-5852:")):
                 group = name.split(": ")[1]
 
-        result.setdefault(group, []).append(np.column_stack((pos, np.repeat(rgb, 3, axis=0))))
-    buffers = {"body": np.concatenate(result.pop(None))}
+        vertices = np.column_stack((pos, np.repeat(rgb, 3, axis=0)))
+        if robot and not drive and group is None:
+            loose.append((name, centre, vertices))
+        else:
+            result.setdefault(group, []).append(vertices)
+    buffers = {}
     if robot:
         if len(wheels) != 4:
             raise ValueError("Cannot place robot without four wheel centres")
         x, y, z = np.mean(list(wheels.values()), axis=0)
         origin = np.array([-z, -x, y - 0.052]) / INCH
-        buffers["body"][:, :3] -= origin
+        for name, centre, vertices in loose:
+            local = centre[[2, 0, 1]] * [-1, -1, 1] / INCH - origin
+            result.setdefault(moving_part(name, local), []).append(vertices)
+        for group in (None, "arm", "roller", "ramp"):
+            if result.get(group):
+                vertices = np.concatenate(result.pop(group))
+                vertices[:, :3] -= origin
+                buffers[group or "body"] = vertices
         centres = []
         for i, (part, (x, y, z)) in enumerate(wheels.items()):
             point = np.array([-z, -x, y]) / INCH
@@ -152,6 +164,7 @@ def geometry(file, robot):
             buffers[f"wheel{i}"] = vertices
         buffers["centres"] = np.asarray(centres)
     else:
+        buffers["body"] = np.concatenate(result.pop(None))
         # Keep the original CAD poses for old replays. New runs reuse one
         # centred mesh per piece type and rotate each HIVE about its axle.
         for key in ("red", "blue"):

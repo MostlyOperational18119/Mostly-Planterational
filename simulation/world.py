@@ -13,6 +13,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+import intake as mechanism
 from footprint import INCH, measure, read_parts
 from game import DAMPING, Game, game_xml
 
@@ -41,6 +42,7 @@ STARTS = {
     "live": (24, 24),
     "hive": (24, 24),
     "shoot": (16, 84.75),
+    "intake": (21, 48.6),
     "route": (24, 24),
 }
 COLUMNS = [
@@ -72,7 +74,7 @@ def footprint(mode):
     if mode == "measured":
         return np.array([[-7.7, -7.125], [7.7, -7.125], [7.7, 7.125], [-7.7, 7.125]]) * INCH
     with Path(__file__).with_name("cad").joinpath("Wall-E.glb").open("rb") as file:
-        hulls, *_ = measure(read_parts(file))
+        hulls, *_ = measure(read_parts(file), articulated=True)
     # Assume camera (-Z) is forward, -X is robot left in the Y-up GLB.
     return -hulls[mode][:, ::-1]
 
@@ -89,7 +91,7 @@ class Field:
                     f'<geom type="box" pos="{wx * INCH} {wy * INCH} {6 * INCH}" size="{(0.04 if w == 2 else 72) * INCH} {(0.04 if h == 2 else 72) * INCH} {6 * INCH}" contype="0" conaffinity="2"/>'
                 )
             boxes.append(
-                f'<geom name="{name}" type="box" pos="{x * INCH} {y * INCH} 0" '
+                f'<geom name="{name}" conaffinity="5" type="box" pos="{x * INCH} {y * INCH} 0" '
                 f'size="{w * INCH / 2} {h * INCH / 2} .25"/>'
             )
         points = " ".join(f"{x} {y} {z}" for z in (-0.05, 0.05) for x, y in hull)
@@ -106,15 +108,18 @@ class Field:
               <joint type="slide" axis="0 1 0"/>
               <joint type="hinge" axis="0 0 1"/>
               <geom name="chassis" conaffinity="3" type="mesh" mesh="outline"/>
+            {mechanism.bodies()}
             </body>
             {game_xml()}
           </worldbody>
+          {mechanism.ACTUATORS}
         </mujoco>""")
         self.data = mujoco.MjData(self.model)
         self.data.qpos[:2] = np.asarray(start) * INCH
         self.data.qpos[2] = heading
-        self.game = Game(self.data)
-        self.chassis = self.model.geom("chassis").id
+        self.intake = mechanism.Intake(self.model, self.data)
+        self.game = Game(self.data, self.intake)
+        self.obstacles = {self.model.geom(name).id: name for name in BOXES}
         mujoco.mj_forward(self.model, self.data)
         if self.contacts():
             raise ValueError("Start intersects an obstacle. Move the start or change footprint.")
@@ -124,7 +129,9 @@ class Field:
         vx, vy, omega = self.data.qvel[:3]
         return x / INCH, y / INCH, angle, vx / INCH, vy / INCH, omega
 
-    def step(self, forward, strafe, turn, intake=0, servo=0, power=0, transfer=0, gate=0.76):
+    def step(
+        self, forward, strafe, turn, intake=0, servo=0.15, power=0, transfer=0, gate=0.76, ramp=0.08
+    ):
         # Closed-loop velocity approximation with finite traction. Linear speed
         # limits from Constants.foresightConfig, response times await field data.
         d = self.data
@@ -136,19 +143,15 @@ class Field:
         d.qfrc_applied[0] = scale * (c * ax - s * ay)
         d.qfrc_applied[1] = scale * (s * ax + c * ay)
         d.qfrc_applied[2] = YAW_INERTIA * max(-30, min(30, (turn * 6.28 - omega) / 0.085))
-        self.game.step(intake, servo)
+        self.intake.command(STEP, intake, servo, ramp)
+        self.game.step(intake)
         self.game.launcher.step(self.game, STEP, power, transfer, gate)
         mujoco.mj_step(self.model, d)
         return self.contacts()
 
     def contacts(self):
-        pairs = self.data.contact.geom
-        adjacent = pairs[(pairs == self.chassis).any(axis=1)]
-        return {
-            self.model.geom(i).name
-            for i in adjacent.ravel()
-            if i != self.chassis and self.model.geom(i).name
-        }
+        # Only the chassis and articulated intake collide with the named keep-outs.
+        return {self.obstacles[i] for i in self.data.contact.geom.ravel() if i in self.obstacles}
 
 
 class Odometry:
@@ -180,6 +183,7 @@ def run(args):
     scenario = {
         "hive": "manual",
         "shoot": "manual",
+        "intake": "manual",
         "live": "manual",
         "wall": "manual",
         "drive": "manual",
@@ -214,6 +218,7 @@ def run(args):
         "alliance": args.alliance,
         "game": [],
         "outtake": [],
+        "mechanism": [],
         "body": args.body,
         "boxes": BOXES,
         "via": args.via,
@@ -256,7 +261,7 @@ def run(args):
                 if not field.game.feed(int(args.alliance == "blue")):
                     raise RuntimeError("HIVE feed failed")
                 drops += 1
-            contacts.update(field.step(*output[:5], *output[7:10]))
+            contacts.update(field.step(*output[:5], *output[7:10], ramp=output[5]))
         t = field.data.time
         state = field.state()
         x, y, *_ = state
@@ -266,6 +271,20 @@ def run(args):
         buttons = 0
         if args.scenario == "shoot" and (0.2 <= t < 0.3 or 2.8 <= t < 2.9):
             buttons = 32
+        if args.scenario == "intake":
+            # Deploy clear of the flower, approach, then back away before folding.
+            if t < 0.1 or 2.6 <= t < 2.7:
+                buttons |= 4
+            if 0.5 <= t < 2:
+                buttons |= 1
+            if 0.6 <= t < 0.95:
+                sticks = (-0.12, 0, 0)
+            if 2 <= t < 2.5:
+                sticks = (0.3, 0, 0)
+            if 3.2 <= t < 3.3:
+                buttons |= 8
+            if 3.8 <= t < 5:
+                buttons |= 2
         if view:
             controls = view.controls()
             if controls is None:
@@ -295,6 +314,7 @@ def run(args):
         meta["outtake"].append(
             (launcher.rpm, output[10], output[7], output[8], launcher.gate, launcher.shots)
         )
+        meta["mechanism"].append(field.intake.snapshot())
         meta["game"].append(field.game.snapshot())
         rows.append(
             [
@@ -324,6 +344,7 @@ def run(args):
     np.savez_compressed(
         path.with_suffix(".game.npz"),
         frames=np.asarray(meta.pop("game")),
+        mechanism=np.asarray(meta.pop("mechanism"), dtype="f4"),
         outtake=np.asarray(meta.pop("outtake"), dtype="f4"),
     )
     meta["game_version"] = 1
@@ -437,6 +458,7 @@ if __name__ == "__main__":
     if args.seconds is None:
         args.seconds = {
             "auto": 30,
+            "intake": 5.5,
             "live": 120,
             "route": 15,
             "wall": 2.7,

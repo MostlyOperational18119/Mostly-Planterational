@@ -7,6 +7,7 @@ import numpy as np
 
 from assets3d import FIELD, ROBOT, load
 from game import PIECES, PIVOTS, REST, START, TRAY
+from intake import LIP, PIVOT, RADIUS, ROLLER, outlines
 
 VERTEX = """
 #version 330
@@ -107,6 +108,7 @@ class Camera:
     def preset(self, mode):
         self.mode = mode
         self.yaw, self.pitch, self.distance = {
+            "intake": (1.8, 0.44, 32),
             "shot": (1.85, 0.17, 91),
             "hive": (2.45, 0.95, 82),
             "field": (-1.57, 1.10, 226),
@@ -127,7 +129,9 @@ class Camera:
             target = np.array([72, 72, 44])
         if self.mode == "shot":
             target = np.array([x + 24 * math.cos(heading), y + 24 * math.sin(heading), 33])
-        a = self.yaw + (heading if self.mode in ("chase", "shot") else 0)
+        if self.mode == "intake":
+            target = np.array([x - 8 * math.cos(heading), y - 8 * math.sin(heading), 5])
+        a = self.yaw + (heading if self.mode in ("chase", "shot", "intake") else 0)
         r = math.cos(self.pitch)
         eye = target + self.distance * np.array(
             [r * math.cos(a), r * math.sin(a), math.sin(self.pitch)]
@@ -185,6 +189,35 @@ def simple_game():
     return meshes
 
 
+def rotate_about(pivot, angle):
+    return axle(pivot, angle) @ axle(-np.asarray(pivot), 0)
+
+
+def intake_transforms(arm, ramp, spin):
+    lift = rotate_about(PIVOT, arm)
+    return lift, lift @ rotate_about(ROLLER, spin), rotate_about(PIVOT, ramp)
+
+
+def simple_intake():
+    steel, green = [0.52, 0.56, 0.62], [0.18, 0.74, 0.49]
+    arm = np.vstack(
+        [box(-8.55, y, 5.6, 0.3, 4.1, 0.65, steel) for y in (-4.7, 4.7)]
+        + [box(-11.07, 0, 0.76, 9.45, 3.06, 1.94, steel)]
+    )
+    ramp = [box(LIP[0], LIP[1], 1.38, 14.88, LIP[2] - 0.245, 0.49, green)]
+    for y in (-7.2, 7.2):
+        link = box(-3.15, y, 6.3, 0.24, -0.18, 0.36, steel)
+        transform = axle(PIVOT, -0.518)
+        link[:, :3] = link[:, :3] @ transform[:3, :3].T + PIVOT
+        ramp.append(link)
+    bars = []
+    for angle in np.arange(12) * math.pi / 6:
+        bar = box(RADIUS - 0.21, 0, 0.42, 9.1, -0.25, 0.5, green)
+        bar[:, :3] = bar[:, :3] @ axle(ROLLER, angle)[:3, :3].T + ROLLER
+        bars.append(bar)
+    return arm, np.vstack(bars), np.vstack(ramp)
+
+
 class Scene:
     def __init__(self, meta, size=(648, 648)):
         self.camera = Camera()
@@ -211,6 +244,8 @@ class Scene:
         self.meshes = []
         field, robot = load(FIELD), load(ROBOT)
         self.centres = None
+        if meta.get("scenario") == "intake":
+            self.camera.preset("intake")
         if meta.get("scenario") == "auto":
             self.camera.preset("field")
         if meta.get("scenario") == "shoot":
@@ -231,6 +266,7 @@ class Scene:
         self.initial = np.array([p for _, p in pieces])
         # A backing surface under the puzzle tiles and the driver-station tape.
         field = np.vstack([field, box(72, 72, 410, 410, -2.5, 1.88, [0.033, 0.05, 0.075])])
+        self.mechanism = meta.get("mechanism")
         if robot is None:
             width, height = np.ptp(meta["hull"], axis=0)
             robot = np.vstack(
@@ -240,10 +276,14 @@ class Scene:
                 ]
             )
             bodies = [field, robot]
+            if self.mechanism is not None:
+                bodies.extend(simple_intake())
         else:
             self.centres = robot["centres"]
             self.spins = [np.zeros(len(self.centres))]
             bodies = [field, robot["body"], *(robot[f"wheel{i}"] for i in range(4))]
+            for key in ("arm", "roller", "ramp"):
+                bodies.append(robot.get(key, np.zeros((3, 6))))
         bodies.extend([parts["red"], parts["blue"], *(parts[k] for k in PIECES)])
         for data in bodies:
             vbo = ctx.buffer(np.asarray(data, dtype="f4"))
@@ -307,6 +347,9 @@ class Scene:
                 self.spins.append(self.spins[-1] + wheel_step(rows[j - 1], rows[j], self.centres))
             for centre, spin in zip(self.centres, self.spins[index]):
                 bodies.append(bodies[1] @ axle(centre, spin))
+        if self.mechanism is not None or self.centres is not None:
+            angles = (0, 0, 0) if self.mechanism is None else self.mechanism[index]
+            bodies.extend(bodies[1] @ local for local in intake_transforms(*angles))
         angles, positions = REST, self.initial
         if self.frames is not None:
             frame = self.frames[index]
@@ -350,6 +393,10 @@ class Scene:
             self.line((hull @ pose(*row[14:17]).T)[:, :3], (1, 0.74, 0.2))
         if self.overlay:
             self.ctx.disable(gl.DEPTH_TEST)
+            if self.mechanism is not None:
+                for outline in outlines(self.mechanism[index]):
+                    points = np.array([[u, v, 0.4, 1] for u, v in outline + outline[:1]])
+                    self.line((points @ bodies[1].T)[:, :3], (1, 0.75, 0.2))
             for name, (cx, cy, w, h) in self.meta["boxes"].items():
                 color = (1, 0.25, 0.15) if name in row[-1].split(",") else (1, 0.76, 0.29)
                 self.line(

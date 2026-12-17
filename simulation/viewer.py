@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from game import PIECES, START
+from intake import outlines
 
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"  # stdout carries the physics protocol
 import pygame as pg
@@ -88,6 +89,7 @@ class Viewer:
                 pg.K_3: "chase",
                 pg.K_4: "hive",
                 pg.K_5: "shot",
+                pg.K_6: "intake",
             }
             if event.key in modes:
                 self.map = False
@@ -180,7 +182,7 @@ class Viewer:
             self.text(
                 500,
                 24,
-                f"{mode}    /    1  Field     2  Follow     3  Chase     4  HIVE     5  Shot",
+                f"{mode}  /  1 Field   2 Follow   3 Chase   4 HIVE   5 Shot   6 Intake",
                 18,
                 GOLD,
             )
@@ -219,6 +221,15 @@ class Viewer:
             )
             self.text(953, top, f"{value:+.2f}")
         self.text(708, 446, f"Intake servo   {servo:.2f}     Ramp   {ramp:.2f}")
+        if "mechanism" in self.meta:
+            lift, fold, _ = self.meta["mechanism"][index]
+            self.text(
+                38,
+                678,
+                f"Intake  {math.degrees(lift):.1f}°     Ramp  {math.degrees(fold):.1f}°",
+                18,
+                GOLD,
+            )
         if "game" in self.meta:
             red, blue, held = self.meta["game"][index][:3]
             self.text(
@@ -365,6 +376,9 @@ class Viewer:
         body = [point(*p) for p in self.meta["hull"]]
         pg.draw.polygon(win, "#1b605f", body)
         pg.draw.polygon(win, RED if contact else TEAL, body, 3 * stroke)
+        if "mechanism" in self.meta:
+            for outline in outlines(self.meta["mechanism"][index]):
+                pg.draw.polygon(win, GOLD, [point(*p) for p in outline], stroke)
         pg.draw.polygon(win, INK, [point(5, 0), point(-2, 3), point(-1, 0), point(-2, -3)])
         if self.meta["delay_ms"] or self.meta["odom_scale"] != 1:
             ghost = [
@@ -386,6 +400,10 @@ def replay(path):
     if "game_version" in meta:
         with np.load(path.with_suffix(".game.npz")) as data:
             meta["game"] = data["frames"]
+            if "mechanism" in data:
+                meta["mechanism"] = data["mechanism"]
+                if meta["mechanism"].shape != (len(rows), 3):
+                    raise ValueError("Mismatched intake recording")
             if "outtake" in data:
                 meta["outtake"] = data["outtake"]
                 if meta["outtake"].shape != (len(rows), 6):

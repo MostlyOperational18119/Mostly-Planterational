@@ -27,6 +27,15 @@ class FootprintTest(unittest.TestCase):
         self.assertEqual(hulls["Drivetrain"].max(), 1)
         self.assertEqual(hulls["Assembly"].max(), 2)
 
+    def test_articulated_ramp_is_not_counted_twice(self):
+        wheels = [
+            ("Wheel Core", True, np.array([[x, 0, z]])) for x in (-0.1, 0.1) for z in (-0.1, 0.1)
+        ]
+        parts = wheels + [("FlowerL", False, np.array([[0, 0, 0.3]]))]
+        self.assertEqual(measure(parts)[0]["Assembly"][:, 1].max(), 0.3)
+        fixed = measure(parts, articulated=True)[0]["Assembly"]
+        self.assertEqual(fixed[:, 1].max(), 0.1)
+
     def test_only_detached_channel_is_excluded(self):
         wheels = [
             ("Wheel Core", True, np.array([[x, 0, z]])) for x in (-0.1, 0.1) for z in (-0.1, 0.1)

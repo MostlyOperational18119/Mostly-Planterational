@@ -43,6 +43,7 @@ The robot always drives relative to its own heading, regardless of the view.
 | 3 | Chase the robot and turn with it |
 | 4 | Orbit the HIVE pivots |
 | 5 | Side view along the shot trajectory |
+| 6 | Close-up of the rear intake and ramp |
 | Left drag / scroll | Orbit / zoom |
 | C | Show the recorded collision outlines through the 3D models |
 | Tab | Switch between 3D and the overhead map |
@@ -62,8 +63,46 @@ The field mesh is centred at (72, 72) inches. STEP +Y is up, -Z points along
 field +X and -X points toward the red wall. Clear wall panels are omitted
 for visibility. The CAD robot is drawn at its wheel-centre reference, even
 when the selected physics body is the measured rectangle. Wheel spin follows
-chassis motion using a no-slip estimate. The intake mesh stays fixed. The HIVEs and pieces follow the recorded physics. The recorded contact outlines are the authoritative physics
-geometry. Old replays retain the collision boxes saved with their runs.
+chassis motion using a no-slip estimate. The intake, roller, ramp, HIVEs and pieces
+follow the recorded physics. Older replays without mechanism angles retain
+the exported robot pose.
+
+## Try the articulated intake
+
+```sh
+./simulation/run intake
+./simulation/run replay simulation/runs/intake-measured.csv
+```
+
+This demo uses the same fake SDK buttons as live driving. It lowers the ramp,
+approaches the flower, takes four Pollen, moves away, folds the ramp, lowers
+the intake to Pollen height and reverses the roller to eject.
+
+For manual practice, run `./simulation/run live --start 21 48.6` and press
+**6**. Leave the roller raised, press **Up** to deploy the ramp, hold **R**
+and reverse slowly toward the flower with **Shift + S**. Stop when the held
+count starts rising. Pull clear with **W** before folding the ramp with **Up**.
+The ramp sweeps farther out during deployment than at its final position.
+
+For loose Pollen, keep the ramp up and press **Right** to lower the roller.
+Use **B + Right** for your alliance's Nectar. Hold **R** to collect or **F**
+to eject. Loose pieces need physical contact with the spinning roller at the
+matching height. Flower pickup uses the deployed lip's proximity to the base
+of the stack and the raised roller. A timed handoff moves captured pieces
+into a four-piece queue. The model omits flexible tubing deformation and
+detailed internal transfer contacts.
+
+The servo readouts show Java commands. The viewport shows measured hinge
+angles relative to the CAD pose. The map and **C** overlay show the moving
+collision outlines. The simulator models a roller cylinder, arm crossbar
+and ramp lip. These can contact field obstacles and push the chassis.
+The links use gravity compensation and ignore internal self-collisions.
+
+The current GLB puts the shared pivot 6.02 inches behind the wheel centre
+and 4.84 inches above the floor. The provisional angles in intake.py are
+114.6° raised, 15.5° for Nectar and 0° for Pollen, with the ramp moving
+from 120.3° to −13.5°. Verify these limits, servo travel time, torque,
+roller speed and flower reach against the robot before relying on clearances.
 
 ## Run the planner autos
 
@@ -145,8 +184,8 @@ and tray motion, with approximate quadratic drag during flight.
   Older notes put it at 14.5 inches. The model uses the GLB and a 66.7°
   exit estimate from the hood notes. Verify both on the plated robot.
 - Motor response, effective inertia, energy losses, 120 ms gate travel and
-  250 ms feed interval are estimates in launcher.py. Spin, detailed roller
-  contact, servo mesh animation and vision aiming are outside this model.
+  250 ms feed interval are estimates in launcher.py. Projectile spin, detailed
+  flywheel contact and gate mesh animation are outside this model.
   Use field video and logged RPM before relying on predicted shot ranges.
 
 ## Try a HIVE tip
@@ -180,14 +219,8 @@ plunger resistance while keeping bearing drag. Tip timing is provisional.
 
 The 40 Pollen and 16 Nectar are rigid spheres. They roll, collide and spill
 from open-ended CELLs. The model simplifies the tray walls and roof and flower posts,
-and omits the HIVE support frame from ball collisions. Chassis contact alerts
-only report field obstacles. To try collection, run
-`./simulation/run live --start 15.5 48.6`, press Right to lower the intake
-to Pollen height and hold R. Move forward before ejecting with F. Pickup
-uses a rear capture area, the commanded servo height and a four-piece limit.
-Nectar must match `--alliance` (default red). Held pieces move with the robot
-and resume free motion on ejection. Roller contact and ramp travel are
-approximated by a timed transfer.
+and omits the HIVE support frame from ball collisions. Contact alerts report chassis and
+mechanism contact with field obstacles. Ball contacts do not trigger them.
 
 ## Repeat a drive and inspect the result
 
@@ -214,7 +247,8 @@ simulation/runs directory. Keep all three files together. Each game frame contai
 red and blue hinge angles in radians, the held count and XYZ centres in inches
 in game.py START order. New recordings also have an `outtake` array containing
 measured RPM, target RPM, motor power, transfer power, modeled gate position
-and cumulative shots released. Older two-file replays show the initial field layout.
+and cumulative shots released. The `mechanism` array holds the arm angle,
+ramp angle and roller spin in radians for each frame. Older two-file replays show the initial field layout.
 A repeat replaces the same named run. Use --label to keep separate trials.
 Metadata includes the projected robot outline, so keep CAD-derived runs private.
 
@@ -254,7 +288,7 @@ speeds follow the team's AutoTune measurements. Mass, yaw inertia, acceleration,
 friction, turn speed and velocity response are provisional. The current model
 applies body forces without simulating individual mecanum rollers. Odometry
 defaults to ideal. Optional delay and distance scaling affect sensor readings
-only. The robot has no articulated intake or camera feed yet.
+only. The simulator has no rendered camera feed yet.
 
 ## Verification
 
@@ -274,7 +308,9 @@ From the repository root, try `./simulation/run wall --body Assembly` or
 `./simulation/run turn --body Drivetrain`. These load the GLB on each launch.
 The desktop model assumes GLB -Z is robot forward and -X is left. Confirm the
 camera direction and intake pose before interpreting field clearances. The
-full outline is longer than the measured robot. Some near-wall starting
+simulator excludes articulated parts from the fixed Assembly hull. The
+standalone footprint report still measures the complete exported pose.
+The full outline is longer than the measured robot. Some near-wall starting
 positions will be rejected with this body.
 
 For the standalone footprint checks below, run from the simulation directory. Keep all exports in the

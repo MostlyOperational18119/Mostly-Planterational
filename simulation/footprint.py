@@ -101,8 +101,26 @@ def outline(points):
     return points[ConvexHull(points).vertices]
 
 
-def measure(parts):
+def moving_part(name, centre):
+    """The Wall-E export flattens the two arms into the root assembly.
+    Disambiguate repeated part names by their wheel-relative centres in inches.
+    """
+    x, _, z = centre
+    if name in ("flowerR", "FlowerL") or (name in ("Part 17", "Part 18") and x < -11 and z < 2):
+        return "ramp"
+    if name in ("Right", "Left") or (x < -10.7 and name.startswith(("1121 Series", "1205 Series"))):
+        return "arm"
+    if -10.7 < x < -7.0 and 2 < z < 6.6 and not name.startswith("Funnel"):
+        return "roller"
+    return None
+
+
+def measure(parts, *, articulated=False):
+    """Keep the full exported envelope for standalone footprint reports.
+    In the simulator the moving parts have their own collision shapes.
+    """
     groups = {"Drivetrain": [], "Assembly": []}
+    components = []
     wheels = []
     excluded = []
     bounds = []
@@ -117,12 +135,16 @@ def measure(parts):
             wheels.append(centre)
         # Onshape GLB is Y-up. Project X and Z onto the floor.
         hull = outline(xyz[:, [0, 2]])
-        groups["Assembly"].append(hull)
+        components.append((name, drive, centre, hull))
         if drive:
             groups["Drivetrain"].append(hull)
     if len(wheels) != 4:
         raise ValueError(f"Expected four Wheel Core bodies in NEW DT, found {len(wheels)}")
     origin = np.mean(wheels, axis=0)
+    for name, drive, centre, hull in components:
+        local = (centre - origin)[[2, 0, 1]] * [-1, -1, 1] / INCH + [0, 0, 0.052 / INCH]
+        if not articulated or drive or moving_part(name, local) is None:
+            groups["Assembly"].append(hull)
     footprints = {
         label: outline(np.vstack(shapes)) - origin[[0, 2]] for label, shapes in groups.items()
     }

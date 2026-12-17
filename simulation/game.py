@@ -109,15 +109,19 @@ def game_xml():
 
 
 class Game:
-    def __init__(self, data):
+    def __init__(self, data, intake):
+        self.intake = intake
         self.d = data
         self.launcher = Launcher(PIECES["Pollen"][1] * 0.45359237)
-        # Three chassis coordinates, then the two hinge angles and free balls.
-        self.angles = data.qpos[3:5]
+        # The last bodies in game_xml are two hinges followed by free pieces.
+        n = len(START)
+        self.angles = data.qpos[-7 * n - 2 : -7 * n]
+        self.hinge_rates = data.qvel[-6 * n - 2 : -6 * n]
+        self.hinge_torques = data.qfrc_applied[-6 * n - 2 : -6 * n]
         self.angles[:] = REST
-        self.balls = data.qpos[5:].reshape(-1, 7)
-        self.velocities = data.qvel[5:].reshape(-1, 6)
-        self.forces = data.qfrc_applied[5:].reshape(-1, 6)
+        self.balls = data.qpos[-7 * n :].reshape(-1, 7)
+        self.velocities = data.qvel[-6 * n :].reshape(-1, 6)
+        self.forces = data.qfrc_applied[-6 * n :].reshape(-1, 6)
         self.supply = {i for i, (_, (_, y, _)) in enumerate(START) if not 0 < y < 144}
         self.held = []
         self.alliance = "red"
@@ -173,33 +177,26 @@ class Game:
                 self.store(i)
                 count -= 1
 
-    def transfer(self, power, servo):
-        # Approximate the rear roller by a pickup rectangle and a timed transfer.
+    def transfer(self, power):
+        # Handoff to the internal queue once the moving intake engages a piece.
         # Park held free bodies on an unused strip of floor outside the arena.
         x, y, a = self.d.qpos[:3]
         origin = np.array([x, y]) / INCH
         forward = np.array([math.cos(a), math.sin(a)])
-        left = np.array([-forward[1], forward[0]])
         if power > 0 and len(self.held) < 4:
-            if abs(servo - 0.87) < 0.03:
-                kind = "Pollen"
-            elif abs(servo - 0.78) < 0.03:
-                kind = self.alliance.title() + " Nectar"
-            else:
+            i = self.intake.pickup(self)
+            if i is None:
                 return
-            for i, (name, _) in enumerate(START):
-                if name != kind or i in self.supply or i in self.held:
-                    continue
-                bx, by, bz = self.balls[i, :3] / INCH
-                delta = np.array([bx, by]) - origin
-                if bz < 2.5 and -12.5 <= delta @ forward < -6 and abs(delta @ left) < 6:
-                    self.store(i)
-                    break
-            else:
-                return
+            self.store(i)
         elif power < 0 and self.held:
             i = self.held[-1]
-            target = origin - 11 * forward
+            roller = self.d.geom("rubber").xpos[:2] / INCH
+            reach = max(
+                11.0,
+                np.linalg.norm(roller - origin) + 3.9,
+                np.linalg.norm(self.d.geom("lip").xpos[:2] / INCH - origin) + 2.6,
+            )
+            target = origin - reach * forward
             if np.any(target < 2) or np.any(target > 142):
                 return
             if any(np.linalg.norm(target - flower) < 5 for flower in FLOWERS):
@@ -213,13 +210,11 @@ class Game:
             return
         self.next_transfer = self.d.time + 0.18
 
-    def step(self, intake=0, servo=0):
+    def step(self, intake=0):
         if intake and self.d.time >= self.next_transfer:
-            self.transfer(intake, servo)
+            self.transfer(intake)
         for i in range(2):
-            self.d.qfrc_applied[3 + i] = damper_torque(
-                self.angles[i], self.d.qvel[3 + i], self.damping
-            )
+            self.hinge_torques[i] = damper_torque(self.angles[i], self.hinge_rates[i], self.damping)
 
     def snapshot(self):
         positions = self.balls[:, :3] / INCH
