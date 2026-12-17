@@ -68,6 +68,22 @@ public class PlannedRoutineTest {
     }
 
     @Test
+    public void audienceShotToTapeArrivesIntakeFirst() {
+        Pose shot = FieldMap.shotSpots().get(0).pose;
+        FieldMap.Pickup line = FieldMap.pickups().get(0);
+        SimRobot sim = new SimRobot(shot);
+        Command approach = Planner.stageLineTurn(shot, line)
+                ? PlannedRoutine.lineApproach(sim.robot, shot, line.from)
+                : sim.robot.drive.follow(PlannedRoutine.path(Router.route(shot, line.from)));
+        approach.schedule();
+        assertTrue(sim.cycleUntil(() -> !approach.isScheduled(), 5000));
+        assertTrue(sim.pose().distance(line.from) <= 1.5);
+        // The intake is on the shooting end. The tape runs toward +Y from the lane entry.
+        // SimForesight can finish a moving turn several degrees short (see aBuiltPathArrivesFacingTheGoal).
+        assertTrue("intake must face the tape at " + sim.pose(), Math.sin(sim.pose().heading()) > 0.99);
+    }
+
+    @Test
     public void lineApproachTurnsClearOfTheWallBeforeMovingIntoTheLane() {
         FieldMap.Pickup line = FieldMap.pickups().get(0);
         Pose shot = FieldMap.shotSpots().get(0).pose;
@@ -84,11 +100,11 @@ public class PlannedRoutineTest {
             return !approach.isScheduled();
         }, 4000));
         assertEquals(0, sim.pose().distance(line.from), 1.1);
-        assertEquals(line.from.heading(), sim.pose().heading(), Math.toRadians(3));
+        assertEquals(Math.PI / 2, sim.pose().heading(), Math.toRadians(3));
     }
 
     @Test
-    public void flowersStopWithRearRampInReachThenPullClearBeforeFolding() {
+    public void flowersStopWithFrontRampInReachThenPullClearBeforeFolding() {
         for (FieldMap.Pickup flower : FieldMap.pickups()) {
             if (!flower.flower) continue;
             SimRobot sim = new SimRobot(flower.from);
@@ -100,10 +116,10 @@ public class PlannedRoutineTest {
             sim.cycles(4);
             assertFalse(sim.drivetrain.isCommandingMotion());
             assertEquals(Intake.RAMP_DOWN, sim.rampServo.position(), 0);
-            // Rear lip projects toward the stack, with clearance for the base.
+            // Front lip projects toward the stack, with clearance for the base.
             Pose p = sim.pose();
-            double lipX = p.x() - 10.6 * Math.cos(p.heading());
-            double lipY = p.y() - 10.6 * Math.sin(p.heading());
+            double lipX = p.x() + 10.6 * Math.cos(p.heading());
+            double lipY = p.y() + 10.6 * Math.sin(p.heading());
             // Check reach even on a drivetrain that stops without coasting.
             double reach = Math.max(lipX, lipY);
             assertTrue("short of stack at " + p, 140.04 - reach < 4.15);
@@ -145,7 +161,8 @@ public class PlannedRoutineTest {
         FieldMap.Pickup line = FieldMap.pickups().get(0);
         assertEquals(line.from.x(), line.to.x(), 1e-6);
         assertTrue(FieldMap.footprint(line.to).xMin >= 0.75);
-        assertTrue("rear intake leads the sweep", Math.sin(line.from.heading()) < -0.99);
+        assertEquals(Math.PI / 2, line.from.heading(), 1e-6);
+        assertEquals(Math.PI / 2, line.to.heading(), 1e-6);
         assertTrue(line.to.y() > line.from.y());
         SimRobot sim = new SimRobot(line.from);
         List<String> reports = new ArrayList<>();

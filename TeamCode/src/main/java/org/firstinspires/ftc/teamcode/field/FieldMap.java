@@ -180,7 +180,7 @@ public final class FieldMap {
         }
     }
 
-    // Join the lane beyond the audience CELL spill, then reverse with the roller down.
+    // Join the lane beyond the audience CELL spill, then drive intake-first with the roller down.
     // Pollen centres are x = 2.71. At x = 7.95 the 9.1 in roller reaches the balls
     // and the measured chassis has 0.825 in of side clearance. Verify on the field.
     public static double LINE_FROM_BACK_WALL_IN = 7.95;
@@ -191,7 +191,7 @@ public final class FieldMap {
     public static double LINE_SPEED_IN_PER_S = 13;
     public static int LINE_EXPECTED = 4;
 
-    // Approach square, rear ramp first. The deployed lip reaches about 10.6 in behind
+    // Approach square, ramp first. The deployed lip reaches about 10.6 in ahead of
     // centre. Aim 18.35 in off the wall so even a stop 0.25 in early puts the lip
     // within 4.15 in of the stack. Provisional CAD distances, tune on the field.
     public static double FLOWER_FROM_BACK_WALL_IN = 121;
@@ -223,16 +223,16 @@ public final class FieldMap {
         double h = Math.PI / 2;    // facing the alliance wall
         return Arrays.asList(
                 new Pickup("back-wall line",
-                        at(LINE_FROM_BACK_WALL_IN, LINE_START_FROM_ALLIANCE_WALL_IN, -h),
-                        at(LINE_END_FROM_BACK_WALL_IN, LINE_END_FROM_ALLIANCE_WALL_IN, -h),
+                        at(LINE_FROM_BACK_WALL_IN, LINE_START_FROM_ALLIANCE_WALL_IN, h),
+                        at(LINE_END_FROM_BACK_WALL_IN, LINE_END_FROM_ALLIANCE_WALL_IN, h),
                         LINE_SPEED_IN_PER_S, LINE_EXPECTED, false),
                 new Pickup("near flower",
-                        at(NEAR_FLOWER_BACK_WALL_IN, NEAR_FLOWER_FROM_ALLIANCE_WALL_IN, -h),
-                        at(NEAR_FLOWER_BACK_WALL_IN, NEAR_FLOWER_PICKUP_ALLIANCE_WALL_IN, -h),
+                        at(NEAR_FLOWER_BACK_WALL_IN, NEAR_FLOWER_FROM_ALLIANCE_WALL_IN, h),
+                        at(NEAR_FLOWER_BACK_WALL_IN, NEAR_FLOWER_PICKUP_ALLIANCE_WALL_IN, h),
                         NEAR_FLOWER_SPEED_IN_PER_S, FLOWER_EXPECTED, true),
                 new Pickup("far flower",
-                        at(FLOWER_FROM_BACK_WALL_IN, FLOWER_FROM_ALLIANCE_WALL_IN, Math.PI),
-                        at(FLOWER_PICKUP_BACK_WALL_IN, FLOWER_PICKUP_ALLIANCE_WALL_IN, Math.PI),
+                        at(FLOWER_FROM_BACK_WALL_IN, FLOWER_FROM_ALLIANCE_WALL_IN, 0),
+                        at(FLOWER_PICKUP_BACK_WALL_IN, FLOWER_PICKUP_ALLIANCE_WALL_IN, 0),
                         FLOWER_SPEED_IN_PER_S, FLOWER_EXPECTED, true));
     }
 
