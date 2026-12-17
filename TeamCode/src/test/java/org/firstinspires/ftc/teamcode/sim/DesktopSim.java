@@ -7,6 +7,8 @@ import com.pedropathing.ivy.Scheduler;
 import com.pedropathing.math.Pose;
 
 import org.firstinspires.ftc.teamcode.auto.TestPaths;
+import org.firstinspires.ftc.teamcode.field.Alliance;
+import org.firstinspires.ftc.teamcode.field.FieldMap;
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 import org.firstinspires.ftc.teamcode.routines.ShootingRoutines;
 import org.firstinspires.ftc.teamcode.routines.TestRoutines;
@@ -49,10 +51,21 @@ public final class DesktopSim {
     }
 
     static void run(String scenario, BufferedReader in, BufferedWriter out) throws IOException {
-        SimRobot sim = new SimRobot(TestPaths.START, Constants.foresightConfig);
+        SimPlanner planner = null;
+        if (scenario.equals("auto")) {
+            String[] setup = in.readLine().split(" ");
+            planner = new SimPlanner(Alliance.valueOf(setup[0]), FieldMap.Start.valueOf(setup[1]));
+            out.write(planner.setup() + "\n");
+            out.flush();
+        }
+        SimRobot sim = new SimRobot(planner == null ? TestPaths.START : planner.start,
+                Constants.foresightConfig);
         double[] sticks = new double[3];
         Command routine;
         switch (scenario) {
+            case "auto":
+                routine = planner.routine(sim);
+                break;
             case "out-back":
                 routine = TestRoutines.outAndBack(sim.robot, new TestPaths());
                 break;
@@ -77,7 +90,7 @@ public final class DesktopSim {
                 overrideRpm[0] > 0 ? overrideRpm[0] : sim.robot.outtake.rpmFor(Double.NaN)),
                 ShootingRoutines.feed(sim.robot));
         int previous = 0;
-        try {
+        try (PlannerTuning tuning = planner == null ? null : new PlannerTuning()) {
             // The first sensor sample starts the clock after both sides have loaded.
             out.write("ready\n");
             out.flush();
@@ -87,12 +100,17 @@ public final class DesktopSim {
                 if (line == null) throw new IOException("Physics stopped without a final frame");
                 if (line.equals("stop")) return;
                 String[] sample = line.split(" ");
-                if (sample.length != 12) throw new IOException("Invalid sensor frame: " + line);
-                double[] v = new double[12];
+                if (sample.length != (planner == null ? 12 : 16)) throw new IOException("Invalid sensor frame: " + line);
+                double[] v = new double[sample.length];
                 for (int i = 0; i < v.length; i++) v[i] = Double.parseDouble(sample[i]);
                 sim.outtakeMotor.setVelocity(v[10] * Outtake.TICKS_PER_REV / 60);
                 overrideRpm[0] = v[11];
-                sim.localizer.observe(new Pose(v[0], v[1], v[2]), v[3], v[4], v[5]);
+                if (planner != null) {
+                    planner.observe(sim, v);
+                    if (!started) sim.robot.initCycle();
+                } else {
+                    sim.localizer.observe(new Pose(v[0], v[1], v[2]), v[3], v[4], v[5]);
+                }
                 System.arraycopy(v, 6, sticks, 0, 3);
                 if (!started) {
                     routine.schedule();
@@ -125,7 +143,8 @@ public final class DesktopSim {
                         + sim.intakeMotor.power() + " " + sim.intakeServo.position() + " "
                         + sim.rampServo.position() + " " + (routine.isScheduled() ? 1 : 0)
                         + " " + sim.outtakeMotor.power() + " " + sim.transferMotor.power()
-                        + " " + sim.outGateServo.position() + " " + sim.robot.outtake.targetRpm() + "\n");
+                        + " " + sim.outGateServo.position() + " " + sim.robot.outtake.targetRpm()
+                        + (planner == null ? "" : planner.report(routine.isScheduled())) + "\n");
                 out.flush();
             }
         } finally {

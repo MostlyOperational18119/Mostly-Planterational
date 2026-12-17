@@ -211,6 +211,8 @@ class Scene:
         self.meshes = []
         field, robot = load(FIELD), load(ROBOT)
         self.centres = None
+        if meta.get("scenario") == "auto":
+            self.camera.preset("field")
         if meta.get("scenario") == "shoot":
             self.camera.preset("shot")
         if meta.get("scenario") == "hive":
@@ -330,6 +332,12 @@ class Scene:
                 program["model"].write(model.T.astype("f4").tobytes())
                 mesh[i].render()
         self.lines["camera"].write(camera.T.astype("f4").tobytes())
+        if "zone" in self.meta:
+            x0, x1, y0, y1 = self.meta["zone"]
+            self.line(
+                [(x0, y0, 0.3), (x1, y0, 0.3), (x1, y1, 0.3), (x0, y1, 0.3), (x0, y0, 0.3)],
+                (0.2, 1, 0.81),
+            )
         if self.meta.get("via"):
             self.line(
                 [(rows[0][1], rows[0][2], 0.22)] + [(u, v, 0.22) for u, v, _ in self.meta["via"]],

@@ -1,6 +1,7 @@
 """End-to-end checks using the real Java controller. Run separately from unit tests."""
 
 import csv
+import json
 import math
 import subprocess
 import unittest
@@ -29,6 +30,24 @@ def run(name, *args, label=None, expect_contact=False):
 
 
 class ControllerTest(unittest.TestCase):
+    def test_planner_scoring_start(self):
+        rows = run("auto", "--alliance", "blue", "--start", "scoring", label="auto-blue-scoring")
+        path = HERE / "runs/auto-blue-scoring-measured.json"
+        meta = json.loads(path.read_text())
+        decisions = [event for _, event in meta["decisions"]]
+        self.assertIn("far spot", decisions[0])
+        self.assertIn("Skipping shot", decisions)
+        self.assertTrue(any("audience spot" in d for d in decisions))
+        self.assertTrue(any("COLLECT" in d for d in decisions))
+        self.assertIn("PARK", decisions[-1])
+        self.assertTrue(meta["parked"])
+        self.assertEqual(meta["result"], "finished")
+        self.assertLess(rows[-1]["seconds"], 30)
+        self.assertFalse(rows[-1]["active"])
+        with np.load(path.with_suffix(".game.npz")) as data:
+            self.assertEqual(data["outtake"][-1, -1], 3)
+            self.assertGreater(data["frames"][-1, 1], 0)
+
     def test_shoot_through_sdk(self):
         rows = run("shoot", "--alliance", "blue", label="blue-shots")
         with np.load(HERE / "runs/blue-shots-measured.game.npz") as data:

@@ -6,6 +6,7 @@ import json
 import math
 import os
 import sys
+import textwrap
 from pathlib import Path
 
 import numpy as np
@@ -165,7 +166,10 @@ class Viewer:
         win = self.window
         win.fill(BG)
         self.text(28, 22, "18119    /    WALL-E", 26, TEAL)
-        self.text(258, 24, self.meta["scenario"].upper() + "     /     " + self.meta["body"], 22)
+        title = self.meta["scenario"].upper() + "     /     " + self.meta["body"]
+        if "decisions" in self.meta:
+            title = f"AUTO   /   {self.meta['alliance']}   /   {self.meta['placement']}".upper()
+        self.text(258, 24, title, 22)
         if self.map:
             self.draw_map(rows, index)
         else:
@@ -241,29 +245,36 @@ class Viewer:
                 18,
                 GOLD,
             )
-        self.text(708, 535, "REPLAY CONTROLS" if self.replay else "DRIVER CONTROLS", 18, MUTED)
-        hints = (
-            [
-                "Space    Play / pause",
-                "Left / right    Step 0.1 s",
-                "Click timeline to seek",
-                "Home    Restart",
-                "Esc    Close",
-            ]
-            if self.replay
-            else [
-                "WASD    Drive        Q / E    Turn",
-                "Shift    Slow        R / F    Collect / eject",
-                "Up    Ramp        Right    Intake",
-                "B + right    Nectar        X    Launch",
-                "Esc    End and save run",
-            ]
-        )
-        for i, hint in enumerate(hints):
-            self.text(708, 562 + i * 30, hint, 22)
+        if "decisions" in self.meta:
+            self.draw_plan(rows, index)
+        else:
+            self.text(708, 535, "REPLAY CONTROLS" if self.replay else "DRIVER CONTROLS", 18, MUTED)
+            hints = (
+                [
+                    "Space    Play / pause",
+                    "Left / right    Step 0.1 s",
+                    "Click timeline to seek",
+                    "Home    Restart",
+                    "Esc    Close",
+                ]
+                if self.replay
+                else [
+                    "WASD    Drive        Q / E    Turn",
+                    "Shift    Slow        R / F    Collect / eject",
+                    "Up    Ramp        Right    Intake",
+                    "B + right    Nectar        X    Launch",
+                    "Esc    End and save run",
+                ]
+            )
+            for i, hint in enumerate(hints):
+                self.text(708, 562 + i * 30, hint, 22)
         if self.replay:
             pg.draw.rect(win, "#35455b", self.px(28, 750, 984 + self.extra, 6))
             duration = max(0.001, rows[-1][0])
+            for j, _ in self.meta.get("decisions", []):
+                pg.draw.rect(
+                    win, GOLD, self.px(28 + (984 + self.extra) * rows[j][0] / duration, 744, 2, 15)
+                )
             for r in rows:
                 if r[-1]:
                     pg.draw.rect(
@@ -277,6 +288,26 @@ class Viewer:
             )
         self.display.flip()
 
+    def draw_plan(self, rows, index):
+        self.text(708, 535, "PLANNER", 18, MUTED)
+        events = [(i, msg) for i, msg in self.meta["decisions"] if i <= index]
+        plan = next((msg for _, msg in reversed(events) if " at " in msg), "Starting")
+        for j, line in enumerate(textwrap.wrap(plan, 42)[:4]):
+            self.text(708, 560 + 20 * j, line, 18)
+        if not rows[index][13]:
+            parking = "Parked" if self.meta["parked"] else "Outside loading zone"
+            self.text(
+                708,
+                650,
+                self.meta.get("result", "ended").capitalize() + "    /    " + parking,
+                18,
+                TEAL if self.meta["parked"] else RED,
+            )
+        elif events and events[-1][1] != plan:
+            self.text(708, 650, events[-1][1], 18, GOLD)
+        self.text(708, 694, "Space  Pause     Left / right  Step", 18, MUTED)
+        self.text(708, 716, "Gold ticks mark decisions", 18, GOLD)
+
     def draw_map(self, rows, index):
         def screen(x, y):
             return self.px(28 + x * 4.5, 712 - y * 4.5)
@@ -289,6 +320,14 @@ class Viewer:
         for i in range(0, 145, 24):
             pg.draw.line(win, "#2c3c50", screen(i, 0), screen(i, 144), stroke)
             pg.draw.line(win, "#2c3c50", screen(0, i), screen(144, i), stroke)
+        if "zone" in self.meta:
+            x0, x1, y0, y1 = self.meta["zone"]
+            pg.draw.rect(
+                win,
+                TEAL,
+                pg.Rect(screen(x0, y1), self.px((x1 - x0) * 4.5, (y1 - y0) * 4.5)),
+                2 * stroke,
+            )
         for name, (cx, cy, w, h) in self.meta["boxes"].items():
             rect = pg.Rect(screen(cx - w / 2, cy + h / 2), self.px(w * 4.5, h * 4.5))
             color = RED if name in contact.split(",") else "#3c5066"

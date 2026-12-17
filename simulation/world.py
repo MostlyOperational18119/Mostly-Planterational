@@ -177,10 +177,32 @@ class Odometry:
 
 def run(args):
     hull = footprint(args.body)
-    blue_shot = args.scenario == "shoot" and args.alliance == "blue"
-    start = args.start or ((128, 59.25) if blue_shot else STARTS[args.scenario])
-    heading = args.heading if args.heading is not None else (180 if blue_shot else 0)
-    field = Field(hull, start, math.radians(heading))
+    scenario = {
+        "hive": "manual",
+        "shoot": "manual",
+        "live": "manual",
+        "wall": "manual",
+        "drive": "manual",
+        "corner": "turn",
+    }.get(args.scenario, args.scenario)
+    print(scenario)
+    auto = scenario == "auto"
+    if auto:
+        print(args.alliance.upper(), args.placement.upper())
+        x, y, angle, preload, *zone = map(float, input().split())
+        # A nominally flush wall start generates zero-depth contacts in MuJoCo.
+        start = (
+            x + math.copysign(0.01, 72 - x),
+            y + math.copysign(0.01, 72 - y) if args.placement == "scoring" else y,
+        )
+        args.preload = int(preload)
+    else:
+        blue_shot = args.scenario == "shoot" and args.alliance == "blue"
+        start = args.start or ((128, 59.25) if blue_shot else STARTS[args.scenario])
+        angle = math.radians(
+            args.heading if args.heading is not None else (180 if blue_shot else 0)
+        )
+    field = Field(hull, start, angle)
     field.game.damping = args.damper
     field.game.alliance = args.alliance
     field.game.preload(args.preload)
@@ -199,20 +221,13 @@ def run(args):
         "delay_ms": args.delay_ms,
         "odom_scale": args.odom_scale,
     }
+    if auto:
+        meta.update(placement=args.placement, zone=zone, decisions=[])
     view = None
     if args.scenario == "live":
         from viewer import Viewer
 
         view = Viewer(meta)
-    scenario = {
-        "hive": "manual",
-        "shoot": "manual",
-        "live": "manual",
-        "wall": "manual",
-        "drive": "manual",
-        "corner": "turn",
-    }.get(args.scenario, args.scenario)
-    print(scenario)
     if scenario == "route":
         print(len(args.via))
         for x, y, degrees in args.via:
@@ -261,8 +276,20 @@ def run(args):
                     field.game.feed(hive, nectar)
                 view.feeds.clear()
         sensed = odometry.read(t, state)
-        print(*sensed, *sticks, buttons, launcher.rpm, args.rpm)
-        output = list(map(float, input().split()))
+        truth = (*state[:3], field.game.angles[int(args.alliance == "blue")]) if auto else ()
+        print(*sensed, *sticks, buttons, launcher.rpm, args.rpm, *truth)
+        response = input()
+        if auto:
+            response, parked, result, event = response.split("\t")
+            meta["result"] = result
+            meta["parked"] = parked == "1"
+            if event:
+                meta["decisions"].append([len(rows), event])
+                print(
+                    f"{t:.2f}s  {event}  [held {len(field.game.held)}, released {launcher.shots}]",
+                    file=sys.stderr,
+                )
+        output = list(map(float, response.split()))
         if len(output) != 11 or not all(map(math.isfinite, output)):
             raise ValueError(f"Invalid actuator frame {output}")
         meta["outtake"].append(
@@ -317,6 +344,11 @@ def run(args):
             f"{launcher.shots} released, {len(field.game.held)} held, HIVE angles red {red:+.1f}°, blue {blue:+.1f}°",
             file=sys.stderr,
         )
+    if auto:
+        print(
+            f"{args.alliance} {args.placement} {meta['result']}: {launcher.shots} released, {len(field.game.held)} held, parked={meta['parked']}",
+            file=sys.stderr,
+        )
     if args.fail_on_contact and hit:
         raise SystemExit(f"Contact detected: {', '.join(hit)}")
     if scenario != "manual" and finish is None:
@@ -330,7 +362,7 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("scenario", choices=STARTS, nargs="?", default="out-back")
+    parser.add_argument("scenario", choices=[*STARTS, "auto"], nargs="?", default="out-back")
     parser.add_argument(
         "--body", choices=["measured", "Drivetrain", "Assembly"], default="measured"
     )
@@ -339,7 +371,7 @@ if __name__ == "__main__":
         "--rpm", type=float, default=0, help="override launch RPM, zero uses Java target"
     )
     parser.add_argument("--heading", type=float, help="initial field heading in degrees")
-    parser.add_argument("--start", nargs=2, type=float, metavar=("X", "Y"))
+    parser.add_argument("--start", nargs="+", help="X Y in inches, or audience/scoring for auto")
     parser.add_argument(
         "--sticks", nargs=3, type=float, default=(0.4, 0, 0), metavar=("FORWARD", "LEFT", "CCW")
     )
@@ -365,6 +397,21 @@ if __name__ == "__main__":
     parser.add_argument("--odom-scale", type=float, default=1, help="linear odometry multiplier")
     with redirect_stdout(sys.stderr):  # keep argparse help out of the JVM protocol
         args = parser.parse_args()
+    if args.scenario == "auto":
+        if args.start not in (None, ["audience"], ["scoring"]):
+            parser.error("auto --start expects audience or scoring")
+        args.placement = (args.start or ["audience"])[0]
+        args.start = None
+        if not args.label:
+            args.label = f"auto-{args.alliance}-{args.placement}"
+        if args.preload is not None or args.rpm:
+            parser.error("auto uses the planner preload and Java RPM target")
+    elif args.start:
+        try:
+            x, y = map(float, args.start)
+            args.start = (x, y)
+        except ValueError:
+            parser.error("--start expects X Y")
     if args.preload is None:
         args.preload = 3 if args.scenario == "shoot" else 0
     if not 0 <= args.rpm <= 4350:
@@ -389,6 +436,7 @@ if __name__ == "__main__":
         parser.error("Start must be on the 144 inch field")
     if args.seconds is None:
         args.seconds = {
+            "auto": 30,
             "live": 120,
             "route": 15,
             "wall": 2.7,

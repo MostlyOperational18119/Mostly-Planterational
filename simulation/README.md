@@ -65,6 +65,49 @@ when the selected physics body is the measured rectangle. Wheel spin follows
 chassis motion using a no-slip estimate. The intake mesh stays fixed. The HIVEs and pieces follow the recorded physics. The recorded contact outlines are the authoritative physics
 geometry. Old replays retain the collision boxes saved with their runs.
 
+## Run the planner autos
+
+```sh
+./simulation/run auto --alliance red --start audience
+./simulation/run replay simulation/runs/auto-red-audience-measured.csv
+./simulation/run auto --alliance blue --start scoring
+./simulation/run replay simulation/runs/auto-blue-scoring-measured.csv
+```
+
+Both alliances support both starts. The default is red audience. Runs are
+headless and paced in real time. The replay opens in Field view. The teal
+outline marks the alliance loading zone. Gold timeline ticks mark planner
+decisions and shot checks. Seek to a tick to compare the plan with the actual
+held and released counts. The final panel reports how the routine ended and
+whether the robot overlapped the loading zone. A completed simulation can
+still miss park. Use `--fail-on-contact` to flag obstacle contact, including
+intentional approaches that touch a flower.
+
+This checkout includes the planner, router, field map, rules and drive helper
+from feat/dynamic-auto at `3cffb7d`. PlannerTuning applies that branch's
+transfer powers and flower dwell only for planner runs and tests. The desktop
+harness starts PlannedRoutine with the same 28-second deadline and localization
+guard as AutoBase. The default 30-second simulation limit leaves time to stop.
+Each run saves 0.35 seconds after the command ends. The start pose and three
+preloaded Pollen come from Java. MuJoCo starts 0.01 inches clear of flush walls
+to avoid reporting contact at rest. Blue uses a half-turn of the same field.
+Parking uses GameRules and the measured robot rectangle at the physical pose,
+even with delayed odometry or an alternative collision hull.
+
+SimPlanner feeds the real Vision subsystem synthetic tag positions for the
+near end of the alliance HIVE, using its physical pivot angle and an estimated
+70° horizontal field of view. This assumes ideal visibility inside that cone,
+without camera latency, vertical clipping or detailed occlusion. The planner
+estimates inventory from pickup attempts. It receives no simulator piece count.
+
+**Known pickup mismatch.** The back-wall sweep drives shooter-first with
+the intake raised. The current simulation collects loose Pollen at the rear
+with the intake lowered. In tests the planner credited four pieces while
+the simulator held zero. The audience routine then attempted an empty feed
+and reached the deadline against the far flower. Its requested centre at
+131 inches is beyond the simulated contact point near 129.8 inches. Verify
+the pickup geometry on the robot before treating these results as predictions.
+
 ## Shoot from the robot
 
 ```sh
@@ -201,8 +244,7 @@ velocity, stick inputs and button states. SimRobot runs Robot.cycle(), Pedro
 with the competition Foresight configuration, Ivy and the existing fake FTC
 devices. It returns normalized drive commands and intake, transfer, gate and flywheel outputs.
 Desktop input bindings exercise subsystem commands directly. Android OpMode
-lifecycle, the full DriveTeleOp and the separate dynamic-auto branch are outside
-this harness. Existing Java unit tests retain their fast SimForesight model.
+lifecycle and the full DriveTeleOp are outside this harness. Existing Java unit tests retain their fast SimForesight model.
 
 MuJoCo advances a planar rigid body in 2 ms increments. Controller time is
 real elapsed time, with a nominal 5 ms loop. A stall over 50 ms drops excess
