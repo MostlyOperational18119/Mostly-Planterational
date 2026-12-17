@@ -28,6 +28,20 @@ BG = "#0b121e"
 PANEL = "#131f30"
 
 
+def make_viewer(meta, replay=False):
+    if sys.platform == "darwin" and os.environ.get("SIM_UI") != "pygame":
+        try:
+            from cocoa_viewer import CocoaViewer
+        except ImportError as exc:
+            print(
+                f"AppKit unavailable ({exc}). Install simulation/requirements.txt. Using pygame.",
+                file=sys.stderr,
+            )
+        else:
+            return CocoaViewer(meta, replay, MapSurface)
+    return Viewer(meta, replay)
+
+
 class Viewer:
     def __init__(self, meta, replay=False):
         pg.display.init()
@@ -48,6 +62,7 @@ class Viewer:
                 print(f"3D unavailable, using map: {exc}", file=sys.stderr)
         self.map = self.scene is None
         self.meta = meta
+        self.map_surface = MapSurface(meta)
         self.replay = replay
         self.feeds = []
         self.hive = int(meta.get("alliance") == "blue")
@@ -176,7 +191,7 @@ class Viewer:
             title = f"AUTO   /   {self.meta['alliance']}   /   {self.meta['placement']}".upper()
         self.text(258, 24, title, 22)
         if self.map:
-            self.draw_map(rows, index)
+            win.blit(self.map_surface.draw(rows, index, self.px(648)[0]), self.px(28, 64))
         else:
             frame = self.scene.draw(rows, index)
             win.blit(pg.image.frombytes(frame, self.scene.size, "RGBA", True), self.px(28, 64))
@@ -326,15 +341,38 @@ class Viewer:
         self.text(708, 694, "Space  Pause     Left / right  Step", 18, MUTED)
         self.text(708, 716, "Gold ticks mark decisions", 18, GOLD)
 
-    def draw_map(self, rows, index):
+    def poll_close(self):
+        for event in pg.event.get():
+            self.camera_event(event)
+            if event.type in (pg.QUIT, pg.WINDOWCLOSE) or (
+                event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE
+            ):
+                return True
+        return False
+
+
+class MapSurface:
+    """Render the existing field map without opening an SDL window."""
+
+    def __init__(self, meta):
+        self.meta = meta
+        self.scale = 0
+
+    def draw(self, rows, index, side):
+        if self.scale != side / 648:
+            self.scale = side / 648
+            self.window = pg.Surface((side, side))
+            pg.font.init()
+            self.font = pg.font.Font(None, round(18 * self.scale))
+
         def screen(x, y):
-            return self.px(28 + x * 4.5, 712 - y * 4.5)
+            return self.px(x * 4.5, 648 - y * 4.5)
 
         win = self.window
         stroke = round(self.scale)
         x, y, a = rows[index][1:4]
         ox, oy, oa, contact = rows[index][-4:]
-        pg.draw.rect(win, PANEL, self.px(28, 64, 648, 648))
+        win.fill(PANEL)
         for i in range(0, 145, 24):
             pg.draw.line(win, "#2c3c50", screen(i, 0), screen(i, 144), stroke)
             pg.draw.line(win, "#2c3c50", screen(0, i), screen(144, i), stroke)
@@ -351,7 +389,10 @@ class Viewer:
             color = RED if name in contact.split(",") else "#3c5066"
             pg.draw.rect(win, color, rect)
             if w == 45:
-                self.text(28 + cx * 4.5 - 45, 712 - cy * 4.5 - 7, "HIVE ZONE", 18)
+                win.blit(
+                    self.font.render("HIVE ZONE", True, INK),
+                    self.px(cx * 4.5 - 45, 648 - cy * 4.5 - 7),
+                )
         if "game" in self.meta:
             positions = self.meta["game"][index][3:].reshape(-1, 3)
             colors = {"Pollen": GOLD, "Blue Nectar": "#508aff", "Red Nectar": RED}
@@ -399,26 +440,29 @@ class Viewer:
                 for u, v in self.meta["hull"]
             ]
             pg.draw.polygon(win, GOLD, ghost, 2 * stroke)
+        return win
+
+    def px(self, x, y):
+        return round(x * self.scale), round(y * self.scale)
+
+    def frame(self, rows, index, side):
+        return pg.image.tobytes(self.draw(rows, index, side), "RGBA", True)
 
 
 def watch_auto(meta, pipe):
     """Request the next batch only after drawing. Slow displays skip intermediate draws."""
     # Native CAD converters may print directly to stdout, which belongs to the JVM.
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-    view = Viewer(meta)
+    view = make_viewer(meta)
     print("Live auto view:", "3D" if view.scene else "map", file=sys.stderr)
     rows = []
     clock = pg.time.Clock()
     with pipe:
         try:
             while True:
-                for event in pg.event.get():
-                    view.camera_event(event)
-                    if event.type in (pg.QUIT, pg.WINDOWCLOSE) or (
-                        event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE
-                    ):
-                        pipe.send(False)
-                        return
+                if view.poll_close():
+                    pipe.send(False)
+                    return
                 pipe.send(True)
                 batch, samples, status = pipe.recv()
                 rows.extend(batch)
@@ -455,7 +499,9 @@ def replay(path):
         if meta["game_version"] != 1 or meta["game"].shape != (len(rows), 3 + 3 * len(START)):
             raise ValueError("Incompatible game recording or mismatched replay files")
     times = [row[0] for row in rows]
-    view = Viewer(meta, replay=True)
+    view = make_viewer(meta, replay=True)
+    if not isinstance(view, Viewer):
+        return view.play(rows, times)
     clock = pg.time.Clock()
     t, playing = 0, True
     while True:

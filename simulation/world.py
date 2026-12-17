@@ -242,9 +242,9 @@ def run(args):
         meta.update(placement=args.placement, zone=zone, decisions=[])
     view = None
     if args.scenario == "live":
-        from viewer import Viewer
+        from viewer import make_viewer
 
-        view = Viewer(meta)
+        view = make_viewer(meta)
     if args.live:
         import multiprocessing
 

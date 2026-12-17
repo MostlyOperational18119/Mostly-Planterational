@@ -17,7 +17,7 @@ uv pip install --python simulation/.venv/bin/python -r simulation/requirements.t
 ```
 
 The default body is the measured 15.4 × 14.25 inch rectangle. No CAD is required.
-Connect an SDL-compatible controller before launch, or use the keyboard. Escape
+Connect a compatible controller before launch, or use the keyboard. Escape
 closes the window and saves the run. Live mode ends after 120 seconds by default.
 
 | Action | Keyboard | Controller |
@@ -30,6 +30,24 @@ closes the window and saves the run. Live mode ends after 120 seconds by default
 | Toggle ramp | Up | D-pad up |
 | Raise intake or select pollen | Right | D-pad right |
 | Select nectar | B + right | B + D-pad right |
+
+## macOS window
+
+Manual driving, live auto and replay open in AppKit on macOS. Existing
+checkouts need to rerun the `uv pip install` command above once to install
+the macOS-only PyObjC dependencies. Linux and Windows use pygame. Set
+`SIM_UI=pygame` to use that frontend on a Mac, including for SDL controllers
+that Apple’s Game Controller framework doesn’t recognize. If PyObjC is
+missing, the launcher warns and uses pygame.
+
+The resizable window renders at the display’s backing resolution. Choose a
+camera or Map in the top bar. Drag to orbit, then scroll or pinch to zoom.
+Click the window before driving. Switching away clears keyboard input and
+stops reading the gamepad. **Stop & Save** ends a live run.
+
+In replay, use the transport controls to step a frame or play at ¼×, ½×,
+1× or 2×. The slider shows orange marks for planner decisions and red marks
+for obstacle contact. Pick a decision from the menu to pause at its sample.
 
 ## 3D cameras
 
