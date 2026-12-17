@@ -8,8 +8,10 @@ import com.pedropathing.math.Pose;
 
 import org.firstinspires.ftc.teamcode.auto.TestPaths;
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
+import org.firstinspires.ftc.teamcode.routines.ShootingRoutines;
 import org.firstinspires.ftc.teamcode.routines.TestRoutines;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
+import org.firstinspires.ftc.teamcode.subsystems.Outtake;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -69,6 +71,11 @@ public final class DesktopSim {
         }
         Command collect = sim.robot.intake.collect();
         Command eject = sim.robot.intake.eject();
+        // Same manual launch sequence as DriveTeleOp. No simulated vision yet.
+        double[] overrideRpm = {0};
+        Command launch = Groups.parallel(sim.robot.outtake.spinAt(() ->
+                overrideRpm[0] > 0 ? overrideRpm[0] : sim.robot.outtake.rpmFor(Double.NaN)),
+                ShootingRoutines.feed(sim.robot));
         int previous = 0;
         try {
             // The first sensor sample starts the clock after both sides have loaded.
@@ -80,9 +87,11 @@ public final class DesktopSim {
                 if (line == null) throw new IOException("Physics stopped without a final frame");
                 if (line.equals("stop")) return;
                 String[] sample = line.split(" ");
-                if (sample.length != 10) throw new IOException("Invalid sensor frame: " + line);
-                double[] v = new double[10];
+                if (sample.length != 12) throw new IOException("Invalid sensor frame: " + line);
+                double[] v = new double[12];
                 for (int i = 0; i < v.length; i++) v[i] = Double.parseDouble(sample[i]);
+                sim.outtakeMotor.setVelocity(v[10] * Outtake.TICKS_PER_REV / 60);
+                overrideRpm[0] = v[11];
                 sim.localizer.observe(new Pose(v[0], v[1], v[2]), v[3], v[4], v[5]);
                 System.arraycopy(v, 6, sticks, 0, 3);
                 if (!started) {
@@ -93,9 +102,13 @@ public final class DesktopSim {
                     int buttons = (int) v[9];
                     int pressed = buttons & ~previous;
                     previous = buttons;
-                    boolean reverse = (buttons & 2) != 0;
+                    if ((pressed & 32) != 0) {
+                        if (launch.isScheduled()) launch.cancel();
+                        else launch.schedule();
+                    }
+                    boolean reverse = !launch.isScheduled() && (buttons & 2) != 0;
                     hold(eject, reverse);
-                    hold(collect, !reverse && (buttons & 1) != 0);
+                    hold(collect, !launch.isScheduled() && !reverse && (buttons & 1) != 0);
                     if ((pressed & 4) != 0) {
                         if (sim.rampServo.position() == Intake.RAMP_UP) sim.robot.intake.rampDown().schedule();
                         else sim.robot.intake.rampUp().schedule();
@@ -110,7 +123,9 @@ public final class DesktopSim {
                 SimDrivetrain d = sim.drivetrain;
                 out.write(d.forward() + " " + d.strafe() + " " + d.turn() + " "
                         + sim.intakeMotor.power() + " " + sim.intakeServo.position() + " "
-                        + sim.rampServo.position() + " " + (routine.isScheduled() ? 1 : 0) + "\n");
+                        + sim.rampServo.position() + " " + (routine.isScheduled() ? 1 : 0)
+                        + " " + sim.outtakeMotor.power() + " " + sim.transferMotor.power()
+                        + " " + sim.outGateServo.position() + " " + sim.robot.outtake.targetRpm() + "\n");
                 out.flush();
             }
         } finally {

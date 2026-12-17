@@ -81,7 +81,13 @@ class Viewer:
                 self.map = not self.map
             if event.key == pg.K_c:
                 self.scene.overlay = not self.scene.overlay
-            modes = {pg.K_1: "field", pg.K_2: "follow", pg.K_3: "chase", pg.K_4: "hive"}
+            modes = {
+                pg.K_1: "field",
+                pg.K_2: "follow",
+                pg.K_3: "chase",
+                pg.K_4: "hive",
+                pg.K_5: "shot",
+            }
             if event.key in modes:
                 self.map = False
                 camera.preset(modes[event.key])
@@ -109,7 +115,7 @@ class Viewer:
             speed * (keys[a] - keys[b])
             for a, b in [(pg.K_w, pg.K_s), (pg.K_a, pg.K_d), (pg.K_q, pg.K_e)]
         ]
-        buttons = [keys[key] for key in (pg.K_r, pg.K_f, pg.K_UP, pg.K_RIGHT, pg.K_b)]
+        buttons = [keys[key] for key in (pg.K_r, pg.K_f, pg.K_UP, pg.K_RIGHT, pg.K_b, pg.K_x)]
         if self.pad and self.pad.attached():
             for i, axis in enumerate(
                 (pg.CONTROLLER_AXIS_LEFTY, pg.CONTROLLER_AXIS_LEFTX, pg.CONTROLLER_AXIS_RIGHTX)
@@ -124,6 +130,7 @@ class Viewer:
                     pg.CONTROLLER_BUTTON_DPAD_UP,
                     pg.CONTROLLER_BUTTON_DPAD_RIGHT,
                     pg.CONTROLLER_BUTTON_B,
+                    pg.CONTROLLER_BUTTON_X,
                 )
             ):
                 buttons[i] |= self.pad.get_button(button)
@@ -167,7 +174,11 @@ class Viewer:
         if self.scene:
             mode = "MAP" if self.map else self.scene.camera.mode.upper()
             self.text(
-                550, 24, f"{mode}    /    1  Field     2  Follow     3  Chase     4  HIVE", 18, GOLD
+                500,
+                24,
+                f"{mode}    /    1  Field     2  Follow     3  Chase     4  HIVE     5  Shot",
+                18,
+                GOLD,
             )
             self.text(
                 28,
@@ -221,7 +232,16 @@ class Viewer:
                     18,
                     GOLD,
                 )
-        self.text(708, 509, "REPLAY CONTROLS" if self.replay else "DRIVER CONTROLS", 18, MUTED)
+        if "outtake" in self.meta:
+            rpm, target, _, _, gate, shots = self.meta["outtake"][index]
+            self.text(
+                708,
+                505,
+                f"{rpm:.0f} / {target:.0f} RPM     Gate {gate:.2f}     Shots {int(shots)}",
+                18,
+                GOLD,
+            )
+        self.text(708, 535, "REPLAY CONTROLS" if self.replay else "DRIVER CONTROLS", 18, MUTED)
         hints = (
             [
                 "Space    Play / pause",
@@ -235,12 +255,12 @@ class Viewer:
                 "WASD    Drive        Q / E    Turn",
                 "Shift    Slow        R / F    Collect / eject",
                 "Up    Ramp        Right    Intake",
-                "B + right    Nectar",
+                "B + right    Nectar        X    Launch",
                 "Esc    End and save run",
             ]
         )
         for i, hint in enumerate(hints):
-            self.text(708, 542 + i * 33, hint, 22)
+            self.text(708, 562 + i * 30, hint, 22)
         if self.replay:
             pg.draw.rect(win, "#35455b", self.px(28, 750, 984 + self.extra, 6))
             duration = max(0.001, rows[-1][0])
@@ -327,6 +347,10 @@ def replay(path):
     if "game_version" in meta:
         with np.load(path.with_suffix(".game.npz")) as data:
             meta["game"] = data["frames"]
+            if "outtake" in data:
+                meta["outtake"] = data["outtake"]
+                if meta["outtake"].shape != (len(rows), 6):
+                    raise ValueError("Mismatched outtake recording")
         if meta["game_version"] != 1 or meta["game"].shape != (len(rows), 3 + 3 * len(START)):
             raise ValueError("Incompatible game recording or mismatched replay files")
     times = [row[0] for row in rows]

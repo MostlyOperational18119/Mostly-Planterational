@@ -107,6 +107,7 @@ class Camera:
     def preset(self, mode):
         self.mode = mode
         self.yaw, self.pitch, self.distance = {
+            "shot": (1.85, 0.17, 91),
             "hive": (2.45, 0.95, 82),
             "field": (-1.57, 1.10, 226),
             "follow": (-2.22, 0.62, 57),
@@ -124,7 +125,9 @@ class Camera:
         target = np.array([72, 72, 6] if self.mode == "field" else [x, y, 5])
         if self.mode == "hive":
             target = np.array([72, 72, 44])
-        a = self.yaw + (heading if self.mode == "chase" else 0)
+        if self.mode == "shot":
+            target = np.array([x + 24 * math.cos(heading), y + 24 * math.sin(heading), 33])
+        a = self.yaw + (heading if self.mode in ("chase", "shot") else 0)
         r = math.cos(self.pitch)
         eye = target + self.distance * np.array(
             [r * math.cos(a), r * math.sin(a), math.sin(self.pitch)]
@@ -208,6 +211,8 @@ class Scene:
         self.meshes = []
         field, robot = load(FIELD), load(ROBOT)
         self.centres = None
+        if meta.get("scenario") == "shoot":
+            self.camera.preset("shot")
         if meta.get("scenario") == "hive":
             self.camera.preset("hive")
             if meta.get("alliance") == "blue":

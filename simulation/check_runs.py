@@ -29,6 +29,27 @@ def run(name, *args, label=None, expect_contact=False):
 
 
 class ControllerTest(unittest.TestCase):
+    def test_shoot_through_sdk(self):
+        rows = run("shoot", "--alliance", "blue", label="blue-shots")
+        with np.load(HERE / "runs/blue-shots-measured.game.npz") as data:
+            frames, outtake = data["frames"], data["outtake"]
+        self.assertEqual(len(rows), len(outtake))
+        rpm, target, power, transfer, gate, shots = outtake.T
+        self.assertEqual(shots[-1], 3)
+        self.assertEqual(frames[0, 2], 3)
+        self.assertEqual(frames[-1, 2], 0)
+        first_feed = np.flatnonzero(transfer > 0.5)[0]
+        self.assertGreater(target[first_feed], 0)
+        self.assertLess(abs(rpm[first_feed] - target[first_feed]), 100)
+        self.assertGreater(power.max(), 0.9)
+        self.assertTrue(np.allclose(gate[:first_feed], 0.76))
+        releases = np.flatnonzero(np.diff(shots) > 0) + 1
+        self.assertTrue(np.all(gate[releases] < 0.53))
+        self.assertAlmostEqual(gate[-1], 0.76, places=3)
+        self.assertEqual(target[-1], 0)
+        self.assertAlmostEqual(math.degrees(frames[-1, 1]), 30, delta=0.05)
+        np.testing.assert_allclose(np.degrees(frames[:, 0]), 30, atol=0.05)
+
     def test_hive_recording(self):
         rows = run("hive", "--alliance", "blue", "--fail-on-contact", label="blue-tip")
         with np.load(HERE / "runs/blue-tip-measured.game.npz") as recording:

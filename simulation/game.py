@@ -5,6 +5,7 @@ import math
 import numpy as np
 
 from footprint import INCH
+from launcher import Launcher
 
 PIVOTS = ((72, 84.75, 43.95), (72, 59.25, 43.95))
 LIMIT = math.radians(30)
@@ -62,6 +63,7 @@ def meters(values):
 
 
 TRAY = [
+    (15.5, 0, 12.85, 6, 10, 0.15),
     (15.5, 0, -1.6, 6, 10, 0.15),
     (9.35, 0, 5.8, 0.1, 10, 7.4),
     (15.5, -10.1, 5.6, 6, 0.12, 7.2),
@@ -83,11 +85,11 @@ def game_xml():
                 )
     for i, pivot in enumerate(PIVOTS):
         # COM above the pivot makes the empty HIVE bistable. Mass, COM and
-        # inertia are estimates. The effective 52 mm offset matches the
+        # inertia are estimates. The effective 47 mm offset matches the
         # practice thresholds (8 Pollen, 5 Nectar, or 3 of each).
         parts.append(f'''<body name="hive{i}" pos="{meters(pivot)}">
             <joint type="hinge" axis="0 1 0" range="-30 30" damping=".045" solreflimit=".006 1"/>
-            <inertial pos="0 0 .052" mass="2" diaginertia=".10 .30 .31"/>''')
+            <inertial pos="0 0 .047" mass="2" diaginertia=".10 .30 .31"/>''')
         for sign in (-1, 1):
             # Open outer end, with floor, inner back and side walls. Dimensions
             # taken with the CELL transformed back to its level pose.
@@ -109,11 +111,13 @@ def game_xml():
 class Game:
     def __init__(self, data):
         self.d = data
+        self.launcher = Launcher(PIECES["Pollen"][1] * 0.45359237)
         # Three chassis coordinates, then the two hinge angles and free balls.
         self.angles = data.qpos[3:5]
         self.angles[:] = REST
         self.balls = data.qpos[5:].reshape(-1, 7)
         self.velocities = data.qvel[5:].reshape(-1, 6)
+        self.forces = data.qfrc_applied[5:].reshape(-1, 6)
         self.supply = {i for i, (_, (_, y, _)) in enumerate(START) if not 0 < y < 144}
         self.held = []
         self.alliance = "red"
@@ -134,13 +138,40 @@ class Game:
             if START[i][0] != kind or (START[i][1][1] > 144) != (hive == 0):
                 continue
             x, y, z = PIVOTS[hive]
-            for offset in (-7, -3, 1, 5):
-                pos = (x - math.copysign(12, angle), y + offset, z + 12)
-                if np.min(np.linalg.norm(self.balls[:, :3] / INCH - pos, axis=1)) > 3.7:
-                    self.place(i, pos)
-                    self.supply.remove(i)
-                    return True
+            # Spread test loads along the CELL so repeated drops don't
+            # build a stack on one side and bias the balance measurement.
+            spacing = PIECES[kind][0] + 0.02
+            slots = range(-2, 3) if nectar else range(-3, 4)
+            candidates = [(x - math.copysign(13, angle), y + j * spacing, z + 9.5) for j in slots]
+
+            def clearance(pos):
+                return np.min(np.linalg.norm(self.balls[:, :3] / INCH - pos, axis=1))
+
+            pos = max(candidates, key=clearance)
+            if clearance(pos) > 3.7:
+                self.place(i, pos)
+                self.supply.remove(i)
+                return True
+            return False
         return False
+
+    def next_pollen(self):
+        if self.held and START[self.held[0]][0] == "Pollen":
+            return self.held[0]
+        return None
+
+    def store(self, i):
+        self.held.append(i)
+        self.place(i, (5 * i, -20, PIECES[START[i][0]][0] / 2))
+
+    def preload(self, count):
+        for i in sorted(self.supply):
+            if not count:
+                break
+            if START[i][0] == "Pollen" and (START[i][1][1] > 144) == (self.alliance == "red"):
+                self.supply.remove(i)
+                self.store(i)
+                count -= 1
 
     def transfer(self, power, servo):
         # Approximate the rear roller by a pickup rectangle and a timed transfer.
@@ -162,8 +193,7 @@ class Game:
                 bx, by, bz = self.balls[i, :3] / INCH
                 delta = np.array([bx, by]) - origin
                 if bz < 2.5 and -12.5 <= delta @ forward < -6 and abs(delta @ left) < 6:
-                    self.held.append(i)
-                    self.place(i, (5 * i, -20, PIECES[name][0] / 2))
+                    self.store(i)
                     break
             else:
                 return

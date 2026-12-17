@@ -25,6 +25,7 @@ closes the window and saves the run. Live mode ends after 120 seconds by default
 | Forward, back, left, right | W, S, A, D | Left stick |
 | Turn left or right | Q, E | Right stick X |
 | Slow keyboard movement | Left Shift | Use partial stick input |
+| Toggle manual launch | X | X |
 | Collect or eject | R, F | RB, LB |
 | Toggle ramp | Up | D-pad up |
 | Raise intake or select pollen | Right | D-pad right |
@@ -41,6 +42,7 @@ The robot always drives relative to its own heading, regardless of the view.
 | 2 | Follow the robot with the camera facing a fixed direction |
 | 3 | Chase the robot and turn with it |
 | 4 | Orbit the HIVE pivots |
+| 5 | Side view along the shot trajectory |
 | Left drag / scroll | Orbit / zoom |
 | C | Show the recorded collision outlines through the 3D models |
 | Tab | Switch between 3D and the overhead map |
@@ -63,6 +65,47 @@ when the selected physics body is the measured rectangle. Wheel spin follows
 chassis motion using a no-slip estimate. The intake mesh stays fixed. The HIVEs and pieces follow the recorded physics. The recorded contact outlines are the authoritative physics
 geometry. Old replays retain the collision boxes saved with their runs.
 
+## Shoot from the robot
+
+```sh
+./simulation/run shoot
+./simulation/run replay simulation/runs/shoot-measured.csv
+./simulation/run live --start 16 84.75 --preload 3
+```
+
+The demo starts at (16, 84.75) facing the raised red CELL, about 42 inches
+from its tags. It presses X at 0.2 and 2.8 seconds. Use `--alliance blue`
+to mirror the demo. In live mode press **5** for the shot camera, then **X**
+to start or stop the manual launch. Aim with the drivetrain. An open feed
+keeps running until you toggle it off. The shot counter counts releases,
+including misses. The HIVE angle shows whether the load tipped it.
+
+Use `--start X Y` and `--heading DEGREES` to vary the shot (0 faces +X).
+`--preload 0` through `--preload 4` moves Pollen from the sideline supply
+into the robot. The default is three for shoot and zero otherwise. Try
+`--rpm 2300 --label reference` to override the Java target for a trial.
+
+The simulator returns flywheel speed to the fake motor encoder every cycle.
+Java runs Outtake, ShootingRoutines.feed, Transfer, OutGate and Intake. The
+gate opens after the Java speed and settle checks. Pollen leaves the front
+of the queue with the robot's linear and rotational velocity plus the
+wheel-driven launch velocity. Nectar at the front blocks shooting. Each
+release removes energy from the wheel. MuJoCo handles gravity, collisions
+and tray motion, with approximate quadratic drag during flight.
+
+### Calibration limits
+
+- The measured free speed is 4,350 RPM at 12 V. The Java shot table is
+  empty. The 0.63 ball-to-rim speed ratio was chosen to reproduce a reported
+  2,300 RPM score near 42 inches. Java currently targets 2,450 RPM.
+- The 72 mm Rhino wheel axle is 9.13 inches high in the current robot GLB.
+  Older notes put it at 14.5 inches. The model uses the GLB and a 66.7°
+  exit estimate from the hood notes. Verify both on the plated robot.
+- Motor response, effective inertia, energy losses, 120 ms gate travel and
+  250 ms feed interval are estimates in launcher.py. Spin, detailed roller
+  contact, servo mesh animation and vision aiming are outside this model.
+  Use field video and logged RPM before relying on predicted shot ranges.
+
 ## Try a HIVE tip
 
 ```sh
@@ -79,7 +122,7 @@ fixture skips feeds during the swing or when there is no room or supply.
 It bypasses the robot so you can test the field in isolation.
 
 Each HIVE pivots independently up to 30 degrees either way. Gravity, impact
-and the position of each piece determine the torque. The practice-field loads
+and the position of each piece determine the torque. The 47 mm effective centre-of-mass height was fitted with test drops spread across the tray. The practice-field loads
 used to fit the effective centre of mass are eight Pollen (0.055 lb each),
 five Nectar (0.091 lb each), or three of each including the three starting
 Nectar. The tests check each load and one fewer piece. Different impacts or
@@ -93,7 +136,7 @@ inertia still need a timed field video. Compare with `--damper 0` to disable
 plunger resistance while keeping bearing drag. Tip timing is provisional.
 
 The 40 Pollen and 16 Nectar are rigid spheres. They roll, collide and spill
-from open-ended CELLs. The model simplifies the tray walls and flower posts,
+from open-ended CELLs. The model simplifies the tray walls and roof and flower posts,
 and omits the HIVE support frame from ball collisions. Chassis contact alerts
 only report field obstacles. To try collection, run
 `./simulation/run live --start 15.5 48.6`, press Right to lower the intake
@@ -126,7 +169,9 @@ odometry errors are enabled, and contacts in red. Space pauses, left/right step
 by 0.1 s, Home restarts and clicking the timeline seeks. Runs save a CSV, matching JSON and a compressed `.game.npz` file in the ignored
 simulation/runs directory. Keep all three files together. Each game frame contains
 red and blue hinge angles in radians, the held count and XYZ centres in inches
-in game.py START order. Older two-file replays show the initial field layout.
+in game.py START order. New recordings also have an `outtake` array containing
+measured RPM, target RPM, motor power, transfer power, modeled gate position
+and cumulative shots released. Older two-file replays show the initial field layout.
 A repeat replaces the same named run. Use --label to keep separate trials.
 Metadata includes the projected robot outline, so keep CAD-derived runs private.
 
@@ -154,7 +199,7 @@ The Gradle simulate task loads DesktopSim from the debug unit test classpath.
 It starts world.py as a subprocess. Each frame supplies relative pose, field
 velocity, stick inputs and button states. SimRobot runs Robot.cycle(), Pedro
 with the competition Foresight configuration, Ivy and the existing fake FTC
-devices. It returns normalized drive commands and intake motor/servo outputs.
+devices. It returns normalized drive commands and intake, transfer, gate and flywheel outputs.
 Desktop input bindings exercise subsystem commands directly. Android OpMode
 lifecycle, the full DriveTeleOp and the separate dynamic-auto branch are outside
 this harness. Existing Java unit tests retain their fast SimForesight model.
@@ -167,7 +212,7 @@ speeds follow the team's AutoTune measurements. Mass, yaw inertia, acceleration,
 friction, turn speed and velocity response are provisional. The current model
 applies body forces without simulating individual mecanum rollers. Odometry
 defaults to ideal. Optional delay and distance scaling affect sensor readings
-only. The robot has no articulated intake, flywheel simulation or camera feed yet.
+only. The robot has no articulated intake or camera feed yet.
 
 ## Verification
 

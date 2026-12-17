@@ -20,7 +20,7 @@ public class DesktopSimTest {
         StringBuilder frames = new StringBuilder();
         // Collect + both toggles, hold, add eject, release, B + right, release.
         for (int buttons : new int[]{13, 13, 15, 0, 24, 0}) {
-            frames.append("0 0 0 0 0 0 .5 0 0 ").append(buttons).append('\n');
+            frames.append("0 0 0 0 0 0 .5 0 0 ").append(buttons).append(" 0 0\n");
         }
         StringWriter response = new StringWriter();
         DesktopSim.run("manual", new BufferedReader(new StringReader(frames + "stop\n")),
@@ -30,7 +30,7 @@ public class DesktopSimTest {
         assertEquals(7, lines.length);
         for (int i = 1; i <= 6; i++) {
             String[] fields = lines[i].split(" ");
-            assertEquals(7, fields.length);
+            assertEquals(11, fields.length);
             double power = i <= 2 ? Intake.COLLECT_POWER : i == 3 ? Intake.EJECT_POWER : 0;
             assertEquals(power, Double.parseDouble(fields[3]), 0);
             assertEquals(i < 5 ? Intake.INTAKE_POLLEN : Intake.INTAKE_NECTAR,
@@ -38,6 +38,25 @@ public class DesktopSimTest {
             assertEquals(Intake.RAMP_DOWN, Double.parseDouble(fields[5]), 0);
         }
         assertTrue(Double.parseDouble(lines[6].split(" ")[0]) > 0);
+    }
+
+    @Test
+    public void launchTogglesAndUsesFlywheelFeedback() throws Exception {
+        StringBuilder frames = new StringBuilder();
+        boolean first = true;
+        for (int buttons : new int[]{32, 32, 0, 32, 0}) {
+            frames.append("0 0 0 0 0 0 0 0 0 ").append(buttons)
+                    .append(first ? " 0 2300\n" : " 2300 2300\n");
+            first = false;
+        }
+        StringWriter response = new StringWriter();
+        DesktopSim.run("manual", new BufferedReader(new StringReader(frames + "stop\n")),
+                new BufferedWriter(response));
+        String[] lines = response.toString().split("\n");
+        assertEquals(2300, Double.parseDouble(lines[2].split(" ")[10]), 0);
+        assertTrue(Double.parseDouble(lines[1].split(" ")[7])
+                > Double.parseDouble(lines[2].split(" ")[7]));
+        assertEquals(0, Double.parseDouble(lines[5].split(" ")[10]), 0);
     }
 
     @Test

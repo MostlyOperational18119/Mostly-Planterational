@@ -40,6 +40,7 @@ STARTS = {
     "drive": (24, 24),
     "live": (24, 24),
     "hive": (24, 24),
+    "shoot": (16, 84.75),
     "route": (24, 24),
 }
 COLUMNS = [
@@ -77,7 +78,7 @@ def footprint(mode):
 
 
 class Field:
-    def __init__(self, hull, start):
+    def __init__(self, hull, start, heading=0):
         boxes = []
         for name, (x, y, w, h) in BOXES.items():
             # Chassis keep-outs stay solid. Thin perimeter panels separately
@@ -111,6 +112,7 @@ class Field:
         </mujoco>""")
         self.data = mujoco.MjData(self.model)
         self.data.qpos[:2] = np.asarray(start) * INCH
+        self.data.qpos[2] = heading
         self.game = Game(self.data)
         self.chassis = self.model.geom("chassis").id
         mujoco.mj_forward(self.model, self.data)
@@ -122,7 +124,7 @@ class Field:
         vx, vy, omega = self.data.qvel[:3]
         return x / INCH, y / INCH, angle, vx / INCH, vy / INCH, omega
 
-    def step(self, forward, strafe, turn, intake=0, servo=0):
+    def step(self, forward, strafe, turn, intake=0, servo=0, power=0, transfer=0, gate=0.76):
         # Closed-loop velocity approximation with finite traction. Linear speed
         # limits from Constants.foresightConfig, response times await field data.
         d = self.data
@@ -135,6 +137,7 @@ class Field:
         d.qfrc_applied[1] = scale * (s * ax + c * ay)
         d.qfrc_applied[2] = YAW_INERTIA * max(-30, min(30, (turn * 6.28 - omega) / 0.085))
         self.game.step(intake, servo)
+        self.game.launcher.step(self.game, STEP, power, transfer, gate)
         mujoco.mj_step(self.model, d)
         return self.contacts()
 
@@ -174,16 +177,21 @@ class Odometry:
 
 def run(args):
     hull = footprint(args.body)
-    start = args.start or STARTS[args.scenario]
-    field = Field(hull, start)
+    blue_shot = args.scenario == "shoot" and args.alliance == "blue"
+    start = args.start or ((128, 59.25) if blue_shot else STARTS[args.scenario])
+    heading = args.heading if args.heading is not None else (180 if blue_shot else 0)
+    field = Field(hull, start, math.radians(heading))
     field.game.damping = args.damper
     field.game.alliance = args.alliance
+    field.game.preload(args.preload)
+    launcher = field.game.launcher
     odometry = Odometry(start, args.delay_ms, args.odom_scale)
     meta = {
         "scenario": args.scenario,
         "damper": args.damper,
         "alliance": args.alliance,
         "game": [],
+        "outtake": [],
         "body": args.body,
         "boxes": BOXES,
         "via": args.via,
@@ -198,6 +206,7 @@ def run(args):
         view = Viewer(meta)
     scenario = {
         "hive": "manual",
+        "shoot": "manual",
         "live": "manual",
         "wall": "manual",
         "drive": "manual",
@@ -211,7 +220,8 @@ def run(args):
     if input() != "ready":
         raise RuntimeError("Missing Java handshake")
     rows = []
-    output = [0.0] * 7
+    output = [0.0] * 11
+    output[9] = launcher.gate
     finish = None
     epoch = time.monotonic()
     next_draw = 0
@@ -231,7 +241,7 @@ def run(args):
                 if not field.game.feed(int(args.alliance == "blue")):
                     raise RuntimeError("HIVE feed failed")
                 drops += 1
-            contacts.update(field.step(*output[:5]))
+            contacts.update(field.step(*output[:5], *output[7:10]))
         t = field.data.time
         state = field.state()
         x, y, *_ = state
@@ -239,6 +249,8 @@ def run(args):
         if args.scenario == "wall":
             sticks = (-0.55 if t < 1.45 else 0.45 if t < 2.15 else 0, 0, 0)
         buttons = 0
+        if args.scenario == "shoot" and (0.2 <= t < 0.3 or 2.8 <= t < 2.9):
+            buttons = 32
         if view:
             controls = view.controls()
             if controls is None:
@@ -249,16 +261,19 @@ def run(args):
                     field.game.feed(hive, nectar)
                 view.feeds.clear()
         sensed = odometry.read(t, state)
-        print(*sensed, *sticks, buttons)
+        print(*sensed, *sticks, buttons, launcher.rpm, args.rpm)
         output = list(map(float, input().split()))
-        if len(output) != 7 or not all(map(math.isfinite, output)):
+        if len(output) != 11 or not all(map(math.isfinite, output)):
             raise ValueError(f"Invalid actuator frame {output}")
+        meta["outtake"].append(
+            (launcher.rpm, output[10], output[7], output[8], launcher.gate, launcher.shots)
+        )
         meta["game"].append(field.game.snapshot())
         rows.append(
             [
                 t,
                 *state,
-                *output,
+                *output[:7],
                 sensed[0] + start[0],
                 sensed[1] + start[1],
                 sensed[2],
@@ -268,7 +283,7 @@ def run(args):
         if view and t >= next_draw:
             view.draw(rows, len(rows) - 1)
             next_draw = t + 1 / 45
-        if not output[-1] and finish is None:
+        if not output[6] and finish is None:
             finish = t + 0.35
         if closing or t >= args.seconds or (finish is not None and t >= finish):
             break
@@ -279,7 +294,11 @@ def run(args):
         suffix = f"-{args.delay_ms:g}ms-{args.odom_scale:g}x"
     path = Path("runs") / f"{args.label or args.scenario}-{args.body}{suffix}.csv"
     path.parent.mkdir(exist_ok=True)
-    np.savez_compressed(path.with_suffix(".game.npz"), frames=np.asarray(meta.pop("game")))
+    np.savez_compressed(
+        path.with_suffix(".game.npz"),
+        frames=np.asarray(meta.pop("game")),
+        outtake=np.asarray(meta.pop("outtake"), dtype="f4"),
+    )
     meta["game_version"] = 1
     path.with_suffix(".json").write_text(json.dumps(meta))
     with path.open("w", newline="") as file:
@@ -292,6 +311,12 @@ def run(args):
         f"{math.degrees(state[2]):.1f} deg, contacts {hit or 'none'}",
         file=sys.stderr,
     )
+    if args.scenario == "shoot":
+        red, blue = np.degrees(field.game.angles)
+        print(
+            f"{launcher.shots} released, {len(field.game.held)} held, HIVE angles red {red:+.1f}°, blue {blue:+.1f}°",
+            file=sys.stderr,
+        )
     if args.fail_on_contact and hit:
         raise SystemExit(f"Contact detected: {', '.join(hit)}")
     if scenario != "manual" and finish is None:
@@ -309,6 +334,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--body", choices=["measured", "Drivetrain", "Assembly"], default="measured"
     )
+    parser.add_argument("--preload", type=int, choices=range(5), help="start with 0-4 Pollen")
+    parser.add_argument(
+        "--rpm", type=float, default=0, help="override launch RPM, zero uses Java target"
+    )
+    parser.add_argument("--heading", type=float, help="initial field heading in degrees")
     parser.add_argument("--start", nargs=2, type=float, metavar=("X", "Y"))
     parser.add_argument(
         "--sticks", nargs=3, type=float, default=(0.4, 0, 0), metavar=("FORWARD", "LEFT", "CCW")
@@ -335,6 +365,14 @@ if __name__ == "__main__":
     parser.add_argument("--odom-scale", type=float, default=1, help="linear odometry multiplier")
     with redirect_stdout(sys.stderr):  # keep argparse help out of the JVM protocol
         args = parser.parse_args()
+    if args.preload is None:
+        args.preload = 3 if args.scenario == "shoot" else 0
+    if not 0 <= args.rpm <= 4350:
+        parser.error("Expected RPM in [0,4350]")
+    if args.heading is not None and (
+        args.scenario not in ("live", "shoot") or not math.isfinite(args.heading)
+    ):
+        parser.error("Use a finite heading with live or shoot")
     if not math.isfinite(args.damper) or args.damper < 0:
         parser.error("Expected finite nonnegative damping")
     if args.label and not all(c.isalnum() or c in "-_" for c in args.label):
