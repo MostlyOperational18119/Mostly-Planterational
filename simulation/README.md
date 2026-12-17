@@ -6,14 +6,34 @@ Nothing connects to a Control Hub. Desktop libraries stay out of the APK.
 
 ## Start from the repository root
 
-Use the normal Android project prerequisites and uv. The launcher uses Android
-Studio's bundled JDK on macOS. Elsewhere set JAVA_HOME to a compatible JDK.
-The setup steps are only needed once per checkout.
+Install stable Rust with Cargo, a C compiler, and the normal Android project
+prerequisites. The launcher uses Android Studio’s bundled JDK on macOS.
+Elsewhere set `JAVA_HOME` to a compatible JDK. Linux and Windows also need
+CMake for bundled SDL2 and the platform’s usual SDL2 build dependencies.
+
+Install the [MuJoCo 4.1.0 native SDK](https://github.com/google-deepmind/mujoco/releases/tag/4.1.0).
+Set `MUJOCO_DIR` to the extracted folder containing `include/mujoco` and
+`lib`, or place those directories in the ignored `simulation/mujoco/` folder.
+On macOS you can also point `MUJOCO_DIR` directly at `mujoco.framework`.
+On Windows add the directory containing `mujoco.dll` to `PATH` and run the
+launcher from Git Bash.
+
+If you already installed the old simulator on macOS, you can reuse its
+native library with this one-time copy from the repository root.
 
 ```sh
-uv venv --python 3.12 simulation/.venv
-uv pip install --python simulation/.venv/bin/python -r simulation/requirements.txt
+mkdir -p simulation/mujoco/lib
+cp -R simulation/.venv/lib/python3.12/site-packages/mujoco/include simulation/mujoco/
+cp simulation/.venv/lib/python3.12/site-packages/mujoco/libmujoco.4.1.0.dylib simulation/mujoco/lib/
+```
+
+The launcher builds the Rust binary automatically. Driving, simulating and
+replaying recordings all work without a Python interpreter.
+
+```sh
 ./simulation/run live
+./simulation/run auto --alliance red --start audience --live
+./simulation/run replay simulation/runs/auto-red-audience-measured.csv
 ```
 
 The default body is the measured 15.4 × 14.25 inch rectangle. No CAD is required.
@@ -33,12 +53,10 @@ closes the window and saves the run. Live mode ends after 120 seconds by default
 
 ## macOS window
 
-Manual driving, live auto and replay open in AppKit on macOS. Existing
-checkouts need to rerun the `uv pip install` command above once to install
-the macOS-only PyObjC dependencies. Linux and Windows use pygame. Set
-`SIM_UI=pygame` to use that frontend on a Mac, including for SDL controllers
-that Apple’s Game Controller framework doesn’t recognize. If PyObjC is
-missing, the launcher warns and uses pygame.
+On macOS, Rust uses `objc2` to call AppKit and Game Controller directly.
+The executable links against the SDK selected by Xcode. Linux and Windows
+use SDL2. To try SDL2 on macOS, install CMake and run with `SIM_UI=sdl`.
+The SDL replay uses the keyboard shortcuts below and minus/equals for speed.
 
 The resizable window renders at the display’s backing resolution. Choose a
 camera or Map in the top bar. Drag to orbit, then scroll or pinch to zoom.
@@ -70,15 +88,24 @@ The robot always drives relative to its own heading, regardless of the view.
 The viewer needs OpenGL 3.3 for 3D. Use `SIM_VIEW=2d ./simulation/run live`
 for the lighter map view. Headless scenarios don't load the renderer.
 
-With the local exports in place, the first 3D launch converts
-`simulation/cad/field-cad-step.step` and `simulation/cad/Wall-E.glb` to
-simplified meshes. To prepare them separately, run
-`simulation/.venv/bin/python simulation/assets3d.py` from the repository root.
+For detailed models, place the private exports at
+`simulation/cad/field-cad-step.step` and `simulation/cad/Wall-E.glb`.
+Run the offline converter after adding or changing an export.
+
+```sh
+uv venv --python 3.12 simulation/.venv
+uv pip install --python simulation/.venv/bin/python -r simulation/requirements.txt
+simulation/.venv/bin/python simulation/assets3d.py
+```
+
+The converter also writes `cad/hulls.json` for the optional collision bodies.
+The Rust viewer reads the prepared files directly. Use `SIM_SIMPLE=1` to
+render the bundled procedural meshes even with local caches present.
 Allow about a minute for a cold build. The ignored `*.render.npz` caches are
 rebuilt when the source or importer changes. Missing models fall back to
 simple shapes. No network service or Onshape account is needed to render.
 
-The ModernGL renderer uses custom GLSL shaders, 4× multisampling, a directional
+The Rust OpenGL renderer uses custom GLSL shaders, 4× multisampling, a directional
 shadow map and screen-space contact shading. It decodes the Onshape robot's
 sRGB swatches before lighting and converts back to sRGB for display. Only the
 STEP field's pure red and blue alliance colors receive a separate tint.
@@ -121,14 +148,14 @@ MuJoCo body, including while held against the gate. Manual ejection still
 places a piece outside the intake. Nectar storage remains abstract and
 prevents further Pollen entering until the Nectar is ejected.
 
-The servo readouts show Java commands. The viewport shows measured hinge
-angles relative to the CAD pose. The map and **C** overlay show the moving
+The servo readouts show Java commands and simulated hinge angles relative
+to the CAD pose. The map and **C** overlay show the moving
 collision outlines. The simulator models a roller cylinder, arm crossbar
 and ramp lip. These can contact field obstacles and push the chassis.
 The links use gravity compensation and ignore internal self-collisions.
 
 The current GLB puts the shared pivot 6.02 inches behind the wheel centre
-and 4.84 inches above the floor. The provisional angles in intake.py are
+and 4.84 inches above the floor. The provisional angles in `native/src/physics.rs` are
 114.6° raised, 15.5° for Nectar and 0° for Pollen, with the ramp moving
 from 120.3° to −13.5°. Verify these limits, servo travel time, torque,
 roller speed and flower reach against the robot before relying on clearances.
@@ -148,7 +175,7 @@ to return to the field. The planner controls the robot throughout. **Esc** or
 closing the window ends the run and saves a partial replay. The window closes
 automatically when the run ends. Omit `--live` to run headless.
 
-The match clock starts after the viewer loads. A separate process draws the
+The match clock starts after the viewer loads. The main thread draws the
 latest state while the simulator records every controller sample. Replay
 the saved run to pause or step through it. Older recordings preserve their
 original robot orientation and trajectories. Run the auto again to see the
@@ -259,7 +286,7 @@ red HIVE.
   Soft contacts approximate compression of the tread and shell.
 - Free speed is 4,350 RPM at 12 V. The counter-rollers use the team's 3:2
   gearing. Motor response, inertia, friction and torque limits are estimates
-  in launcher.py. The shot table is empty and Java targets 2,450 RPM.
+  in `native/src/field.xml`. The shot table is empty and Java targets 2,450 RPM.
   Compare logged RPM droop, feed timing and high-speed side video before
   trusting predicted shot ranges or jam rates. Spin affects contact, while
   aerodynamic lift is omitted.
@@ -321,7 +348,7 @@ odometry errors are enabled, and contacts in red. Space pauses, left/right step
 by 0.1 s, comma/period step one recorded frame, Home restarts and clicking the timeline seeks. Runs save a CSV, matching JSON and a compressed `.game.npz` file in the ignored
 simulation/runs directory. Keep all three files together. Each game frame contains
 red and blue hinge angles in radians, the held count and XYZ centres in inches
-in game.py START order. New recordings also have an `outtake` array containing
+in `native/src/field.xml` piece order. New recordings also have an `outtake` array containing
 measured RPM, target RPM, motor power, transfer power, modeled gate position
 and cumulative shots released. The `rotors` array holds shaft angles in radians
 for the flywheel, counter-rollers and transfer surfaces. The `mechanism` array holds the arm angle,
@@ -350,7 +377,7 @@ A controller timeout or --fail-on-contact failure still saves a replay.
 ## What runs where
 
 The Gradle simulate task loads DesktopSim from the debug unit test classpath.
-It starts world.py as a subprocess. Each frame supplies relative pose, field
+It starts the Rust executable as a subprocess. Each frame supplies relative pose, field
 velocity, stick inputs and button states. SimRobot runs Robot.cycle(), Pedro
 with the competition Foresight configuration, Ivy and the existing fake FTC
 devices. It returns normalized drive commands and intake, transfer, gate and flywheel outputs.
@@ -371,19 +398,22 @@ only. The simulator has no rendered camera feed yet.
 ## Verification
 
 ```sh
+cargo test --manifest-path simulation/native/Cargo.toml
 simulation/.venv/bin/python -m unittest discover -s simulation -v
 simulation/.venv/bin/python simulation/check_runs.py -v
 ./gradlew :TeamCode:testDebugUnitTest
 ```
 
-The first suite runs without Java or private CAD. The rendering smoke test skips when OpenGL is unavailable. The second launches the JVM
-for each scenario and checks the saved results. It deliberately exercises
-collisions, including the direct flower route. The third is the team's JVM suite.
+The Rust tests exercise MuJoCo, recording round trips and, on macOS,
+offscreen rendering. They need neither Java nor private CAD. The optional
+Python tests cover offline import and run the JVM against the native simulator
+to check saved results. They use the converter environment above. The final
+command runs the team’s JVM suite.
 
 ## Optional private CAD
 
 From the repository root, try `./simulation/run wall --body Assembly` or
-`./simulation/run turn --body Drivetrain`. These load the GLB on each launch.
+`./simulation/run turn --body Drivetrain`. These read the hulls generated by the offline converter.
 The intake end (GLB +Z) is robot forward and GLB +X is left. The
 simulator excludes articulated parts from the fixed Assembly hull. The
 standalone footprint report still measures the complete exported pose.

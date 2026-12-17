@@ -86,3 +86,4 @@ lint/tmp/
 /simulation/.venv/
 /simulation/__pycache__/
 /simulation/runs/
+/simulation/mujoco/

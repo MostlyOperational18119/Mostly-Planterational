@@ -1,0 +1,396 @@
+<mujoco>
+  <option timestep="0.002" gravity="0 0 -9.81" />
+  <default>
+    <geom friction=".35" solref=".008 1" />
+  </default>
+  <asset>
+    <mesh name="outline" vertex="HULL" />
+  </asset>
+  <worldbody>
+    <geom type="box" pos="-0.008889999999999855 1.8288 0.15239999999999998" size="0.001016 1.8288 0.15239999999999998" contype="0" conaffinity="2" />
+    <geom name="back" conaffinity="5" type="box" pos="-0.0254 1.8288 0" size="0.0254 1.8796 .25" />
+    <geom type="box" pos="3.6664899999999996 1.8288 0.15239999999999998" size="0.001016 1.8288 0.15239999999999998" contype="0" conaffinity="2" />
+    <geom name="far" conaffinity="5" type="box" pos="3.683 1.8288 0" size="0.0254 1.8796 .25" />
+    <geom type="box" pos="1.8288 -0.008889999999999855 0.15239999999999998" size="1.8288 0.001016 0.15239999999999998" contype="0" conaffinity="2" />
+    <geom name="right" conaffinity="5" type="box" pos="1.8288 -0.0254 0" size="1.8288 0.0254 .25" />
+    <geom type="box" pos="1.8288 3.6664899999999996 0.15239999999999998" size="1.8288 0.001016 0.15239999999999998" contype="0" conaffinity="2" />
+    <geom name="alliance" conaffinity="5" type="box" pos="1.8288 3.683 0" size="1.8288 0.0254 .25" />
+    <geom name="hive" conaffinity="5" type="box" pos="1.8922999999999999 2.1463 0" size="0.5715 0.3175 .25" />
+    <geom name="opposite" conaffinity="5" type="box" pos="1.7652999999999999 1.5112999999999999 0" size="0.5715 0.3175 .25" />
+    <geom name="flower" conaffinity="5" type="box" pos="1.234567 3.558413 0" size="0.077089 0.065151 .25" />
+    <geom name="opposite-flower" conaffinity="5" type="box" pos="2.4230329999999998 0.099187 0" size="0.077089 0.065151 .25" />
+    <geom name="back-flower" conaffinity="5" type="box" pos="0.099187 1.234567 0" size="0.065151 0.077089 .25" />
+    <geom name="far-flower" conaffinity="5" type="box" pos="3.558413 2.4230329999999998 0" size="0.065151 0.077089 .25" />
+    <body name="robot">
+      <inertial mass="12.0" pos="0 0 0" diaginertia=".25 .25 0.32" />
+      <joint type="slide" axis="1 0 0" />
+      <joint type="slide" axis="0 1 0" />
+      <joint type="hinge" axis="0 0 1" />
+      <body name="cad" quat="0 0 0 1">
+        <geom name="chassis" mass="0" conaffinity="3" type="mesh" mesh="outline" />
+        <body name="arm" pos="-0.152908 0.0 0.12293599999999999" gravcomp="1">
+          <joint name="lift" type="hinge" axis="0 1 0" range="0 114.59155902616465" armature=".002" />
+          <geom name="crossbar" type="box" pos="-0.12827000000000002 0.0 -0.020573999999999988" size="0.009651999999999999 0.119888 0.024637999999999997" mass=".12" contype="4" conaffinity="0" />
+          <body name="roller" pos="-0.07086600000000003 0.0 -0.011175999999999986" gravcomp="1">
+            <joint name="spin" type="hinge" axis="0 1 0" armature=".0003" />
+            <geom name="rubber" type="cylinder" size="0.048768 0.11556999999999999" euler="90 0 0" mass=".16" contype="4" conaffinity="2" friction="1 .002 .0005" solref=".015 1" />
+          </body>
+        </body>
+        <body name="ramp" pos="-0.152908 0.0 0.12293599999999999" gravcomp="1">
+          <joint name="fold" type="hinge" axis="0 1 0" range="-13.464508185574346 120.32113697747289" armature=".002" />
+          <geom name="lip" type="box" pos="-0.139192 -0.005588 -0.079248" size="0.017525999999999996 0.188976 0.006222999999999999" mass=".12" contype="4" conaffinity="2" />
+        </body>
+      </body>
+      <geom name="bed" type="box" pos="0.09652 0.0 0.049021999999999996" size="0.09652 0.03937 0.0038099999999999996" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="end" type="box" pos="0.20066 0.0 0.07619999999999999" size="0.00254 0.03937 0.038099999999999995" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="rail-1" type="box" pos="0.0508 -0.039116 0.15239999999999998" size="0.15239999999999998 0.00254 0.127" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="rail1" type="box" pos="0.0508 0.039116 0.15239999999999998" size="0.15239999999999998 0.00254 0.127" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="guide0" type="capsule" fromto="0.00254 0.0 0.04952999999999999 -0.01494828162101422 0.0 0.05104652047881536" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="guide1" type="capsule" fromto="-0.01494828162101422 0.0 0.05104652047881536 -0.03190519065447142 0.0 0.05555000320790904" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="guide2" type="capsule" fromto="-0.03190519065447142 0.0 0.05555000320790904 -0.04781549999999999 0.0 0.06290361214342975" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="guide3" type="capsule" fromto="-0.04781549999999999 0.0 0.06290361214342975 -0.06219578295914105 0.0 0.07288391159897736" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="guide4" type="capsule" fromto="-0.06219578295914105 0.0 0.07288391159897736 -0.07460910191095539 0.0 0.08518765522587025" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="guide5" type="capsule" fromto="-0.07460910191095539 0.0 0.08518765522587025 -0.08467828444053459 0.0 0.09944099999999997" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="guide6" type="capsule" fromto="-0.08467828444053459 0.0 0.09944099999999997 -0.0920973835319696 0.0 0.11521086525294508" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="guide7" type="capsule" fromto="-0.0920973835319696 0.0 0.11521086525294508 -0.09664097361361247 0.0 0.13201809160893166" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="guide8" type="capsule" fromto="-0.09664097361361247 0.0 0.13201809160893166 -0.098171 0.0 0.14935199999999998" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="guide9" type="capsule" fromto="-0.098171 0.0 0.14935199999999998 -0.08889999999999999 0.0 0.18923" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="guide10" type="capsule" fromto="-0.08889999999999999 0.0 0.18923 -0.075438 0.0 0.21971" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="hood0" type="capsule" fromto="-0.08293567832486425 0.0 0.21987474595949724 -0.08356565651125325 0.0 0.231620850775617" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="hood1" type="capsule" fromto="-0.08356565651125325 0.0 0.231620850775617 -0.08299308791587173 0.0 0.24336989397368983" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="hood2" type="capsule" fromto="-0.08299308791587173 0.0 0.24336989397368983 -0.08122395663926717 0.0 0.25499908248332953" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="hood3" type="capsule" fromto="-0.08122395663926717 0.0 0.25499908248332953 -0.07827675244760246 0.0 0.2663868758744669" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <geom name="hood4" type="capsule" fromto="-0.07827675244760246 0.0 0.2663868758744669 -0.0741822775300983 0.0 0.2774142566158999" size="0.003302" mass="0" contype="0" conaffinity="2" priority="1" friction=".15" solref=".004 1" />
+      <body pos="0.00254 0.0 0.14935199999999998">
+        <joint name="feed0" type="hinge" axis="0 1 0" armature="2e-05" />
+        <geom name="feed0" type="cylinder" size="0.02794 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+      <body pos="0.025908 0.0 0.14935199999999998">
+        <joint name="feed1" type="hinge" axis="0 1 0" armature="2e-05" />
+        <geom name="feed1" type="cylinder" size="0.02794 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+      <body pos="0.049276 0.0 0.14935199999999998">
+        <joint name="feed2" type="hinge" axis="0 1 0" armature="2e-05" />
+        <geom name="feed2" type="cylinder" size="0.02794 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+      <body pos="0.072644 0.0 0.14935199999999998">
+        <joint name="feed3" type="hinge" axis="0 1 0" armature="2e-05" />
+        <geom name="feed3" type="cylinder" size="0.02794 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+      <body pos="0.096012 0.0 0.14935199999999998">
+        <joint name="feed4" type="hinge" axis="0 1 0" armature="2e-05" />
+        <geom name="feed4" type="cylinder" size="0.02794 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+      <body pos="0.11938 0.0 0.14935199999999998">
+        <joint name="feed5" type="hinge" axis="0 1 0" armature="2e-05" />
+        <geom name="feed5" type="cylinder" size="0.02794 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+      <body pos="0.14274799999999999 0.0 0.14935199999999998">
+        <joint name="feed6" type="hinge" axis="0 1 0" armature="2e-05" />
+        <geom name="feed6" type="cylinder" size="0.02794 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+      <body pos="0.16611599999999999 0.0 0.14935199999999998">
+        <joint name="feed7" type="hinge" axis="0 1 0" armature="2e-05" />
+        <geom name="feed7" type="cylinder" size="0.02794 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+      <body pos="0.013208 0.0 0.19177">
+        <joint name="feed8" type="hinge" axis="0 1 0" armature="2e-05" />
+        <geom name="feed8" type="cylinder" size="0.02794 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+      <body pos="-0.08889999999999999 0.0 0.18161">
+        <joint name="gate" type="slide" axis="-1 0 0" />
+        <geom name="stop" type="box" size="0.036829999999999995 0.0254 0.003048" mass=".03" contype="0" conaffinity="2" priority="1" solref=".004 1" />
+      </body>
+      <body pos="0.031495999999999996 0.0 0.231902">
+        <joint name="flywheel" type="hinge" axis="0 1 0" armature="0.00028" />
+        <geom name="flywheel" type="cylinder" size="0.036 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+      <body pos="-0.08212735820740777 0.0 0.21593327839584212">
+        <joint name="counter0" type="hinge" axis="0 1 0" armature="3e-06" />
+        <geom name="counter0" type="cylinder" size="0.0127 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+      <body pos="-0.08222278501277194 0.0 0.24717634238253663">
+        <joint name="counter1" type="hinge" axis="0 1 0" armature="3e-06" />
+        <geom name="counter1" type="cylinder" size="0.0127 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+      <body pos="-0.07388653779530582 0.0 0.2772868909640746">
+        <joint name="counter2" type="hinge" axis="0 1 0" armature="3e-06" />
+        <geom name="counter2" type="cylinder" size="0.0127 0.0254" euler="90 0 0" mass=".01" contype="0" conaffinity="2" priority="2" condim="3" friction="1.1" solref=".004 1" solimp=".35 .45 .004" />
+      </body>
+    </body>
+    <geom type="plane" size="0 0 .1" contype="0" conaffinity="2" friction=".55 .004 .001" />
+    <geom type="cylinder" pos="1.190625 3.513201 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="1.190625 3.6008309999999994 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="1.278255 3.513201 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="1.278255 3.6008309999999994 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="2.3793450000000003 0.05676899999999999 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="2.3793450000000003 0.144399 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="2.4669749999999997 0.05676899999999999 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="2.4669749999999997 0.144399 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="0.05676899999999999 1.190625 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="0.05676899999999999 1.278255 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="0.144399 1.190625 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="0.144399 1.278255 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="3.513201 2.3793450000000003 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="3.513201 2.4669749999999997 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="3.6008309999999994 2.3793450000000003 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <geom type="cylinder" pos="3.6008309999999994 2.4669749999999997 0.26924" size="0.013208 0.26924" contype="0" conaffinity="2" />
+    <body name="hive0" pos="1.8288 2.15265 1.11633">
+      <joint type="hinge" axis="0 1 0" range="-30 30" damping=".045" solreflimit=".006 1" />
+      <inertial pos="0 0 .047" mass="2" diaginertia=".10 .30 .31" />
+      <geom type="box" pos="-0.3937 0.0 0.32638999999999996" size="0.15239999999999998 0.254 0.0038099999999999996" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="-0.3937 0.0 -0.04064" size="0.15239999999999998 0.254 0.0038099999999999996" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="-0.23748999999999998 0.0 0.14731999999999998" size="0.00254 0.254 0.18796" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="-0.3937 -0.25654 0.14223999999999998" size="0.15239999999999998 0.003048 0.18288" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="-0.3937 0.25654 0.14223999999999998" size="0.15239999999999998 0.003048 0.18288" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="0.3937 0.0 0.32638999999999996" size="0.15239999999999998 0.254 0.0038099999999999996" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="0.3937 0.0 -0.04064" size="0.15239999999999998 0.254 0.0038099999999999996" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="0.23748999999999998 0.0 0.14731999999999998" size="0.00254 0.254 0.18796" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="0.3937 -0.25654 0.14223999999999998" size="0.15239999999999998 0.003048 0.18288" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="0.3937 0.25654 0.14223999999999998" size="0.15239999999999998 0.003048 0.18288" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+    </body>
+    <body name="hive1" pos="1.8288 1.50495 1.11633">
+      <joint type="hinge" axis="0 1 0" range="-30 30" damping=".045" solreflimit=".006 1" />
+      <inertial pos="0 0 .047" mass="2" diaginertia=".10 .30 .31" />
+      <geom type="box" pos="-0.3937 0.0 0.32638999999999996" size="0.15239999999999998 0.254 0.0038099999999999996" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="-0.3937 0.0 -0.04064" size="0.15239999999999998 0.254 0.0038099999999999996" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="-0.23748999999999998 0.0 0.14731999999999998" size="0.00254 0.254 0.18796" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="-0.3937 -0.25654 0.14223999999999998" size="0.15239999999999998 0.003048 0.18288" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="-0.3937 0.25654 0.14223999999999998" size="0.15239999999999998 0.003048 0.18288" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="0.3937 0.0 0.32638999999999996" size="0.15239999999999998 0.254 0.0038099999999999996" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="0.3937 0.0 -0.04064" size="0.15239999999999998 0.254 0.0038099999999999996" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="0.23748999999999998 0.0 0.14731999999999998" size="0.00254 0.254 0.18796" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="0.3937 -0.25654 0.14223999999999998" size="0.15239999999999998 0.003048 0.18288" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+      <geom type="box" pos="0.3937 0.25654 0.14223999999999998" size="0.15239999999999998 0.003048 0.18288" contype="0" conaffinity="2" friction=".27 .002 .0004" />
+    </body>
+    <body name="piece0" pos="1.23444 3.5570159999999995 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball0" />
+    </body>
+    <body name="piece1" pos="1.23444 3.5570159999999995 0.108966">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball1" />
+    </body>
+    <body name="piece2" pos="1.23444 3.5570159999999995 0.18237199999999998">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball2" />
+    </body>
+    <body name="piece3" pos="1.23444 3.5570159999999995 0.255778">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball3" />
+    </body>
+    <body name="piece4" pos="2.42316 0.10058399999999999 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball4" />
+    </body>
+    <body name="piece5" pos="2.42316 0.10058399999999999 0.108966">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball5" />
+    </body>
+    <body name="piece6" pos="2.42316 0.10058399999999999 0.18237199999999998">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball6" />
+    </body>
+    <body name="piece7" pos="2.42316 0.10058399999999999 0.255778">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball7" />
+    </body>
+    <body name="piece8" pos="0.10058399999999999 1.23444 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball8" />
+    </body>
+    <body name="piece9" pos="0.10058399999999999 1.23444 0.108966">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball9" />
+    </body>
+    <body name="piece10" pos="0.10058399999999999 1.23444 0.18237199999999998">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball10" />
+    </body>
+    <body name="piece11" pos="0.10058399999999999 1.23444 0.255778">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball11" />
+    </body>
+    <body name="piece12" pos="3.5570159999999995 2.42316 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball12" />
+    </body>
+    <body name="piece13" pos="3.5570159999999995 2.42316 0.108966">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball13" />
+    </body>
+    <body name="piece14" pos="3.5570159999999995 2.42316 0.18237199999999998">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball14" />
+    </body>
+    <body name="piece15" pos="3.5570159999999995 2.42316 0.255778">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball15" />
+    </body>
+    <body name="piece16" pos="0.06883399999999999 3.5880039999999997 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball16" />
+    </body>
+    <body name="piece17" pos="3.5887659999999997 0.069596 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball17" />
+    </body>
+    <body name="piece18" pos="0.06883399999999999 3.514598 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball18" />
+    </body>
+    <body name="piece19" pos="3.5887659999999997 0.14300200000000002 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball19" />
+    </body>
+    <body name="piece20" pos="0.06883399999999999 3.4411919999999996 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball20" />
+    </body>
+    <body name="piece21" pos="3.5887659999999997 0.216408 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball21" />
+    </body>
+    <body name="piece22" pos="0.06883399999999999 3.367786 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball22" />
+    </body>
+    <body name="piece23" pos="3.5887659999999997 0.289814 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball23" />
+    </body>
+    <body name="piece24" pos="1.5875 2.17805 1.268476">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball24" />
+    </body>
+    <body name="piece25" pos="1.5875 2.269998 1.268476">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball25" />
+    </body>
+    <body name="piece26" pos="1.5875 2.361946 1.268476">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball26" />
+    </body>
+    <body name="piece27" pos="2.474214 3.70967 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball27" />
+    </body>
+    <body name="piece28" pos="2.545334 3.70967 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball28" />
+    </body>
+    <body name="piece29" pos="2.6164539999999996 3.70967 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball29" />
+    </body>
+    <body name="piece30" pos="2.687574 3.70967 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball30" />
+    </body>
+    <body name="piece31" pos="2.7586939999999998 3.70967 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball31" />
+    </body>
+    <body name="piece32" pos="2.829814 3.70967 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball32" />
+    </body>
+    <body name="piece33" pos="2.900934 3.70967 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball33" />
+    </body>
+    <body name="piece34" pos="2.9720539999999995 3.70967 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball34" />
+    </body>
+    <body name="piece35" pos="1.7368519999999998 3.7228779999999997 0.04572">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball35" />
+    </body>
+    <body name="piece36" pos="1.8288 3.7228779999999997 0.04572">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball36" />
+    </body>
+    <body name="piece37" pos="1.9207480000000001 3.7228779999999997 0.04572">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball37" />
+    </body>
+    <body name="piece38" pos="1.7828259999999998 3.8026339999999994 0.04572">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball38" />
+    </body>
+    <body name="piece39" pos="1.874774 3.8026339999999994 0.04572">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball39" />
+    </body>
+    <body name="piece40" pos="2.0701 1.47955 1.268476">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball40" />
+    </body>
+    <body name="piece41" pos="2.0701 1.3876019999999998 1.268476">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball41" />
+    </body>
+    <body name="piece42" pos="2.0701 1.2956539999999999 1.268476">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball42" />
+    </body>
+    <body name="piece43" pos="1.183386 -0.05206999999999993 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball43" />
+    </body>
+    <body name="piece44" pos="1.112266 -0.05206999999999993 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball44" />
+    </body>
+    <body name="piece45" pos="1.041146 -0.05206999999999993 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball45" />
+    </body>
+    <body name="piece46" pos="0.9700259999999999 -0.05206999999999993 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball46" />
+    </body>
+    <body name="piece47" pos="0.898906 -0.05206999999999993 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball47" />
+    </body>
+    <body name="piece48" pos="0.827786 -0.05206999999999993 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball48" />
+    </body>
+    <body name="piece49" pos="0.7566660000000002 -0.05206999999999993 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball49" />
+    </body>
+    <body name="piece50" pos="0.685546 -0.05206999999999993 0.035559999999999994">
+      <freejoint />
+      <geom type="sphere" size="0.035559999999999994" mass="0.02494758035" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball50" />
+    </body>
+    <body name="piece51" pos="1.7368519999999998 -0.06527799999999982 0.04572">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball51" />
+    </body>
+    <body name="piece52" pos="1.8288 -0.06527799999999982 0.04572">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball52" />
+    </body>
+    <body name="piece53" pos="1.9207480000000001 -0.06527799999999982 0.04572">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball53" />
+    </body>
+    <body name="piece54" pos="1.7828259999999998 -0.14503399999999983 0.04572">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball54" />
+    </body>
+    <body name="piece55" pos="1.874774 -0.14503399999999983 0.04572">
+      <freejoint />
+      <geom type="sphere" size="0.04572" mass="0.04127690567" contype="2" conaffinity="2" condim="6" friction=".35 .002 .0005" name="ball55" />
+    </body>
+  </worldbody>
+  <actuator>
+    <position joint="lift" kp="24" kv=".72" forcerange="-2.5 2.5" />
+    <position joint="fold" kp="24" kv=".72" forcerange="-2.5 2.5" />
+    <velocity joint="spin" kv=".035" forcerange="-.35 .35" />
+  </actuator>
+</mujoco>

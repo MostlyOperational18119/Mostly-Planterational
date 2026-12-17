@@ -1,5 +1,6 @@
 """Build local GPU triangle buffers from the team's GLB and the official STEP."""
 
+import json
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -9,7 +10,7 @@ import DracoPy
 import fast_simplification
 import numpy as np
 
-from footprint import INCH, excluded_body, glb_header, instances, moving_part
+from footprint import INCH, excluded_body, glb_header, instances, moving_part, measure, read_parts
 
 CAD = Path(__file__).parent / "cad"
 FIELD = CAD / "field-cad-step.step"
@@ -224,6 +225,13 @@ def load(source):
 
 
 if __name__ == "__main__":
+    if ROBOT.exists():
+        with ROBOT.open("rb") as file:
+            hulls, *_ = measure(read_parts(file), articulated=True)
+        # Keep the projected hulls in the same inch coordinates as the GPU meshes.
+        (CAD / "hulls.json").write_text(json.dumps({
+            key: (-points[:, ::-1] / INCH).tolist() for key, points in hulls.items()
+        }))
     for source in [FIELD, ROBOT]:
         data = load(source)
         if data is not None:

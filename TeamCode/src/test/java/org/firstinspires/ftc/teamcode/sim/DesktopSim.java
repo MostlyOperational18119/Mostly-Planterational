@@ -29,9 +29,10 @@ import java.util.concurrent.TimeUnit;
 /** Desktop entry point. Only the child process speaks MuJoCo, over private pipes. */
 public final class DesktopSim {
     public static void main(String[] args) throws Exception {
-        String python = System.getenv("SIM_PYTHON");
-        if (python == null) python = new File(".venv/bin/python").getAbsolutePath();
-        List<String> argv = new ArrayList<>(Arrays.asList(python, "-u", "world.py"));
+        String executable = System.getenv("SIM_EXECUTABLE");
+        if (executable == null) executable = new File("native/target/debug/field-sim").getAbsolutePath();
+        List<String> argv = new ArrayList<>();
+        argv.add(executable);
         argv.addAll(Arrays.asList(args));
         Process world = new ProcessBuilder(argv).redirectError(ProcessBuilder.Redirect.INHERIT).start();
         try (BufferedReader in = new BufferedReader(new InputStreamReader(world.getInputStream()));
