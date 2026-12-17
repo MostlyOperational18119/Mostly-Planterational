@@ -12,17 +12,21 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 
 
-def run(name, *args, label=None, expect_contact=False):
+def run(name, *args, label=None, expect_contact=False, delay_ms=0, scale=1):
     cmd = [str(HERE / "run"), name, *args]
     if label:
         cmd.extend(["--label", label])
+    suffix = ""
+    if delay_ms or scale != 1:
+        cmd.extend(["--delay-ms", str(delay_ms), "--odom-scale", str(scale)])
+        suffix = f"-{delay_ms:g}ms-{scale:g}x"
     result = subprocess.run(cmd, check=False, timeout=180, capture_output=True, text=True)
     if expect_contact:
         if result.returncode == 0 or "Contact detected: flower" not in result.stderr:
             raise AssertionError(result.stderr)
     elif result.returncode:
         raise AssertionError(result.stderr)
-    with (HERE / "runs" / f"{label or name}-measured.csv").open() as file:
+    with (HERE / "runs" / f"{label or name}-measured{suffix}.csv").open() as file:
         return [
             {k: v if k == "contact" else float(v) for k, v in row.items()}
             for row in csv.DictReader(file)
@@ -46,14 +50,17 @@ class ControllerTest(unittest.TestCase):
         self.assertGreater(max(np.diff(spin)), 0)
 
     def test_planner_scoring_start(self):
-        rows = run("auto", "--alliance", "blue", "--start", "scoring", label="auto-blue-scoring")
+        rows = run(
+            "auto", "--alliance", "blue", "--start", "scoring", "--fail-on-contact",
+            label="auto-blue-scoring",
+        )
         path = HERE / "runs/auto-blue-scoring-measured.json"
         meta = json.loads(path.read_text())
         decisions = [event for _, event in meta["decisions"]]
         self.assertIn("far spot", decisions[0])
         self.assertIn("Skipping shot", decisions)
         self.assertTrue(any("audience spot" in d for d in decisions))
-        self.assertTrue(any("COLLECT" in d for d in decisions))
+        self.assertTrue(any("COLLECT at near flower" in d for d in decisions))
         self.assertIn("PARK", decisions[-1])
         self.assertTrue(meta["parked"])
         self.assertEqual(meta["result"], "finished")
@@ -62,6 +69,42 @@ class ControllerTest(unittest.TestCase):
         with np.load(path.with_suffix(".game.npz")) as data:
             self.assertEqual(data["outtake"][-1, -1], 3)
             self.assertGreater(data["frames"][-1, 1], 0)
+            self.assertEqual(data["frames"][-1, 2], 4)
+
+    def test_planner_audience_collects_before_second_feed(self):
+        run(
+            "auto", "--alliance", "red", "--start", "audience", "--fail-on-contact",
+            label="auto-red-audience",
+        )
+        path = HERE / "runs/auto-red-audience-measured.json"
+        meta = json.loads(path.read_text())
+        self.assertTrue(meta["parked"])
+        self.assertEqual(meta["result"], "finished")
+        with np.load(path.with_suffix(".game.npz")) as data:
+            # Use physical inventory at the decision, independent of the planner's estimate.
+            decisions = meta["decisions"]
+            pickup = next(i for i, event in decisions if "COLLECT at back-wall line" in event)
+            shoot = next(i for i, event in decisions if i > pickup and "SHOOT at far spot" in event)
+            self.assertEqual(data["frames"][pickup, 2], 0)
+            self.assertEqual(data["frames"][shoot, 2], 4)
+            self.assertEqual(data["outtake"][-1, -1], 7)
+
+    def test_pickup_clearance_with_delayed_odometry(self):
+        # A short reading pushed the lifting crossbar into the audience-side corner.
+        # A long reading moved the scoring start's roller off the back-wall line.
+        for start, scale in (("audience", 0.995), ("scoring", 1.005)):
+            with self.subTest(start=start):
+                label = f"pickup-{start}"
+                run(
+                    "auto", "--alliance", "red", "--start", start, "--fail-on-contact",
+                    label=label, delay_ms=15, scale=scale,
+                )
+                path = HERE / "runs" / f"{label}-measured-15ms-{scale:g}x.json"
+                meta = json.loads(path.read_text())
+                self.assertTrue(meta["parked"])
+                self.assertEqual(meta["result"], "finished")
+                with np.load(path.with_suffix(".game.npz")) as data:
+                    self.assertEqual(data["frames"][:, 2].max(), 4)
 
     def test_shoot_through_sdk(self):
         rows = run("shoot", "--alliance", "blue", label="blue-shots")

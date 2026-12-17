@@ -146,17 +146,29 @@ near end of the alliance HIVE, using its physical pivot angle and an estimated
 without camera latency, vertical clipping or detailed occlusion. The planner
 estimates inventory from pickup attempts. It receives no simulator piece count.
 
-**Known pickup mismatch.** The back-wall sweep drives shooter-first with
-the intake raised. The current simulation collects loose Pollen at the rear
-with the intake lowered. In tests the planner credited four pieces while
-the simulator held zero. This can still cause an empty feed.
+**Back-wall pickup.** From the audience start the planner joins the lane
+32 in from the alliance wall, past the area where the tipped HIVE can drop
+Nectar. It reverses with the ramp up and the roller at Pollen height, then raises the roller for travel.
+The 7.95 in centre line leaves only 0.825 in of nominal side clearance with
+the measured chassis. Check the odometry origin, actual roller reach and
+wall clearance before field use. The controller can reject a missed approach
+or sweep, but cannot detect missing pieces after an otherwise successful drive.
+The end-to-end checks read the simulated inventory independently.
 
-**Flower pickup.** The old far-flower approach drove the chassis into the
+**Flower pickup.** From the scoring start the planner skips the back-wall
+line. A 0.5% distance error across the field can shift the robot by 0.64 in,
+enough to hit the wall or miss Pollen. The planner can still choose either
+flower when time allows.
+
+The old far-flower approach drove the chassis into the
 base at x = 129.8 in while trying to reach x = 131 in. Both flower pickups
 now approach square with the rear ramp lowered, stop driving during the
 dwell and pull clear before folding. The planner budgets the return to the
-staging pose, so a late second shot can lead directly to park. The 18 in
-centre-to-wall target assumes the simulated rear lip and servo travel.
+staging pose, so a late second shot can lead directly to park. Both approaches
+target 18.35 in from the wall at 6 in/s and release the drive within 0.25 in
+of the target. If the retreat ends outside the staging pose tolerance, the
+routine stops with the ramp down and skips parking to avoid turning into
+the flower.
 Verify reach, coasting distance and fold clearance on the robot.
 
 ## Shoot from the robot
