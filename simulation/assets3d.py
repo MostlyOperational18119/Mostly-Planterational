@@ -146,7 +146,7 @@ def geometry(file, robot):
             if drive and name == "Wheel Core":
                 wheels[group] = centre
         xyz = tri.reshape(-1, 3) @ transform + offset
-        # Both exports are Y-up. The camera points toward -Z, red wall toward -X.
+        # Both exports are Y-up. Keep the cached robot in CAD coordinates. The red wall is at -X.
         pos = xyz[:, [2, 0, 1]] * np.array([-1, -1, 1], dtype="f4") / INCH
         if not robot:
             pos[:, :2] += 72

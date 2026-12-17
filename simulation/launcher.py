@@ -8,9 +8,12 @@ from footprint import INCH
 
 # Rhino axle (-1.24, 0, 9.13) inches in the current GLB. Approximate the
 # Pollen centre at release using the team's 4.40 inch hood and 23.3° end.
-ANGLE = math.radians(66.7)
-OFFSET = (-1.24 + 3 * math.sin(ANGLE)) * INCH
-HEIGHT = (9.13 + 3 * math.cos(ANGLE)) * INCH
+# In controller coordinates the axle is forward of centre. The ball
+# exits behind the axle, tangent to the hood toward the intake (+X).
+HOOD_END = math.radians(23.3)
+BALL_PATH_RADIUS = (4.40 - 1.40) * INCH
+OFFSET = 1.24 * INCH - BALL_PATH_RADIUS * math.cos(HOOD_END)
+HEIGHT = 9.13 * INCH + BALL_PATH_RADIUS * math.sin(HOOD_END)
 FREE_RPM = 4350  # measured at nominal voltage
 INERTIA = 0.00020  # estimated effective kg m², including counter-rollers
 WHEEL_RADIUS = 0.036
@@ -66,12 +69,12 @@ class Launcher:
         c, s = math.cos(a), math.sin(a)
         omega = self.rpm * math.tau / 60
         speed = WHEEL_RADIUS * omega * SPEED_RATIO
-        horizontal = speed * math.cos(ANGLE)
+        horizontal = speed * math.sin(HOOD_END)
         game.place(i, np.array([x + OFFSET * c, y + OFFSET * s, HEIGHT]) / INCH)
         game.velocities[i, :3] = [
             vx - yaw * OFFSET * s + horizontal * c,
             vy + yaw * OFFSET * c + horizontal * s,
-            speed * math.sin(ANGLE),
+            speed * math.cos(HOOD_END),
         ]
         # 1/2 I (w_before² - w_after²) = projectile energy / efficiency.
         self.rpm = (

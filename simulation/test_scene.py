@@ -51,6 +51,14 @@ class SceneTest(unittest.TestCase):
         camera.orbit(0, -9999)
         self.assertGreater(camera.transform(0, 0, 0, 1)[0][2], 5)
 
+    def test_shot_camera_stays_on_our_side_of_both_hives(self):
+        for alliance, y, sign in (("red", 84.75, 1), ("blue", 59.25, -1)):
+            camera = Camera(alliance)
+            camera.preset("shot")
+            for x, heading in ((14, 0), (124, math.pi)):
+                eye, _ = camera.transform(x, y, heading, 1)
+                self.assertGreater(sign * (eye[1] - y), 0)
+
     def test_wheels_rotate_in_pairs_when_strafing(self):
         centres = np.array([[5, 6, 2], [5, -6, 2], [-5, 6, 2], [-5, -6, 2]])
         start = [0, 0, 0, 0]
@@ -73,7 +81,7 @@ class SceneTest(unittest.TestCase):
         mujoco.mj_forward(f.model, f.data)
         _, roller, ramp = intake_transforms(*f.intake.snapshot())
         for key, transform, centre in (("rubber", roller, ROLLER), ("lip", ramp, LIP)):
-            position = (pose(*f.state()[:3]) @ transform @ [*centre, 1])[:3]
+            position = (pose(*f.state()[:2], f.state()[2] + math.pi) @ transform @ [*centre, 1])[:3]
             np.testing.assert_allclose(position, f.data.geom(key).xpos / INCH, atol=1e-6)
 
     @patch("scene.load", return_value=None)

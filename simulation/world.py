@@ -75,7 +75,7 @@ def footprint(mode):
         return np.array([[-7.7, -7.125], [7.7, -7.125], [7.7, 7.125], [-7.7, 7.125]]) * INCH
     with Path(__file__).with_name("cad").joinpath("Wall-E.glb").open("rb") as file:
         hulls, *_ = measure(read_parts(file), articulated=True)
-    # Assume camera (-Z) is forward, -X is robot left in the Y-up GLB.
+    # Keep hulls in the same local coordinates as the cached CAD meshes.
     return -hulls[mode][:, ::-1]
 
 
@@ -107,8 +107,10 @@ class Field:
               <joint type="slide" axis="1 0 0"/>
               <joint type="slide" axis="0 1 0"/>
               <joint type="hinge" axis="0 0 1"/>
-              <geom name="chassis" conaffinity="3" type="mesh" mesh="outline"/>
-            {mechanism.bodies()}
+              <body name="cad" quat="0 0 0 1">
+                <geom name="chassis" mass="0" conaffinity="3" type="mesh" mesh="outline"/>
+                {mechanism.bodies()}
+              </body>
             </body>
             {game_xml()}
           </worldbody>
@@ -203,9 +205,8 @@ def run(args):
     else:
         blue_shot = args.scenario == "shoot" and args.alliance == "blue"
         start = args.start or ((128, 59.25) if blue_shot else STARTS[args.scenario])
-        angle = math.radians(
-            args.heading if args.heading is not None else (180 if blue_shot else 0)
-        )
+        default_heading = 180 if blue_shot or args.scenario == "intake" else 0
+        angle = math.radians(args.heading if args.heading is not None else default_heading)
     field = Field(hull, start, angle)
     field.game.damping = args.damper
     field.game.alliance = args.alliance
@@ -222,6 +223,7 @@ def run(args):
         "body": args.body,
         "boxes": BOXES,
         "via": args.via,
+        "cad_yaw": math.pi,  # Intake is CAD -X and controller +X.
         "hull": (hull / INCH).tolist(),
         "delay_ms": args.delay_ms,
         "odom_scale": args.odom_scale,
@@ -233,6 +235,18 @@ def run(args):
         from viewer import Viewer
 
         view = Viewer(meta)
+    if args.live:
+        import multiprocessing
+        from viewer import watch_auto
+
+        ctx = multiprocessing.get_context("spawn")
+        pipe, child = ctx.Pipe()
+        viewer = ctx.Process(target=watch_auto, args=(meta, child), daemon=True)
+        viewer.start()
+        child.close()
+        # Let the viewer load the CAD before the JVM starts its match clock.
+        pipe.poll(None)
+        sent = 0
     if scenario == "route":
         print(len(args.via))
         for x, y, degrees in args.via:
@@ -278,9 +292,9 @@ def run(args):
             if 0.5 <= t < 2:
                 buttons |= 1
             if 0.6 <= t < 0.95:
-                sticks = (-0.12, 0, 0)
+                sticks = (0.12, 0, 0)
             if 2 <= t < 2.5:
-                sticks = (0.3, 0, 0)
+                sticks = (-0.3, 0, 0)
             if 3.2 <= t < 3.3:
                 buttons |= 8
             if 3.8 <= t < 5:
@@ -327,6 +341,15 @@ def run(args):
                 ",".join(sorted(contacts)),
             ]
         )
+        if args.live and pipe.poll():
+            if pipe.recv():
+                samples = {k: meta[k][sent:] for k in ("game", "outtake", "mechanism")}
+                status = {k: meta[k] for k in ("decisions", "parked", "result")}
+                pipe.send((rows[sent:], samples, status))
+                sent = len(rows)
+            else:
+                closing = True
+                meta["result"] = "stopped"
         if view and t >= next_draw:
             view.draw(rows, len(rows) - 1)
             next_draw = t + 1 / 45
@@ -336,6 +359,9 @@ def run(args):
             break
         time.sleep(max(0, now + 0.005 - time.monotonic()))
     print("stop")
+    if args.live:
+        pipe.close()
+        viewer.join(timeout=2)
     suffix = ""
     if args.delay_ms or args.odom_scale != 1:
         suffix = f"-{args.delay_ms:g}ms-{args.odom_scale:g}x"
@@ -372,7 +398,7 @@ def run(args):
         )
     if args.fail_on_contact and hit:
         raise SystemExit(f"Contact detected: {', '.join(hit)}")
-    if scenario != "manual" and finish is None:
+    if scenario != "manual" and finish is None and not closing:
         raise SystemExit("Controller did not finish within the scenario deadline")
     if args.via:
         gx, gy, degrees = args.via[-1]
@@ -387,6 +413,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--body", choices=["measured", "Drivetrain", "Assembly"], default="measured"
     )
+    parser.add_argument("--live", action="store_true", help="watch the planner auto in real time")
     parser.add_argument("--preload", type=int, choices=range(5), help="start with 0-4 Pollen")
     parser.add_argument(
         "--rpm", type=float, default=0, help="override launch RPM, zero uses Java target"
@@ -418,6 +445,8 @@ if __name__ == "__main__":
     parser.add_argument("--odom-scale", type=float, default=1, help="linear odometry multiplier")
     with redirect_stdout(sys.stderr):  # keep argparse help out of the JVM protocol
         args = parser.parse_args()
+    if args.live and args.scenario != "auto":
+        parser.error("--live is only for auto")
     if args.scenario == "auto":
         if args.start not in (None, ["audience"], ["scoring"]):
             parser.error("auto --start expects audience or scoring")

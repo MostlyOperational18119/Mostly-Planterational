@@ -51,7 +51,7 @@ class Viewer:
         self.feeds = []
         self.hive = int(meta.get("alliance") == "blue")
         self.pad = None
-        if not replay:
+        if not replay and "decisions" not in meta:
             controller.init()
             for i in range(controller.get_count()):
                 if controller.is_controller(i):
@@ -239,7 +239,7 @@ class Viewer:
                 18,
                 TEAL,
             )
-            if not self.replay:
+            if not self.replay and "decisions" not in self.meta:
                 self.text(
                     708,
                     722,
@@ -316,6 +316,9 @@ class Viewer:
             )
         elif events and events[-1][1] != plan:
             self.text(708, 650, events[-1][1], 18, GOLD)
+        if not self.replay:
+            self.text(708, 722, "Esc    End auto and save run", 18, MUTED)
+            return
         self.text(708, 694, "Space  Pause     Left / right  Step", 18, MUTED)
         self.text(708, 716, "Gold ticks mark decisions", 18, GOLD)
 
@@ -368,7 +371,9 @@ class Viewer:
         for r in rows[: index + 1]:
             if r[-1]:
                 pg.draw.circle(win, RED, screen(r[1], r[2]), 4 * stroke)
-        c, sn = math.cos(a), math.sin(a)
+        offset = self.meta.get("cad_yaw", 0)
+        oa += offset
+        c, sn = math.cos(a + offset), math.sin(a + offset)
 
         def point(u, v):
             return screen(x + c * u - sn * v, y + sn * u + c * v)
@@ -379,6 +384,7 @@ class Viewer:
         if "mechanism" in self.meta:
             for outline in outlines(self.meta["mechanism"][index]):
                 pg.draw.polygon(win, GOLD, [point(*p) for p in outline], stroke)
+        c, sn = math.cos(a), math.sin(a)
         pg.draw.polygon(win, INK, [point(5, 0), point(-2, 3), point(-1, 0), point(-2, -3)])
         if self.meta["delay_ms"] or self.meta["odom_scale"] != 1:
             ghost = [
@@ -389,6 +395,36 @@ class Viewer:
                 for u, v in self.meta["hull"]
             ]
             pg.draw.polygon(win, GOLD, ghost, 2 * stroke)
+
+
+def watch_auto(meta, pipe):
+    """Request the next batch only after drawing. Slow displays skip intermediate draws."""
+    # Native CAD converters may print directly to stdout, which belongs to the JVM.
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    view = Viewer(meta)
+    print("Live auto view:", "3D" if view.scene else "map", file=sys.stderr)
+    rows = []
+    clock = pg.time.Clock()
+    with pipe:
+        try:
+            while True:
+                for event in pg.event.get():
+                    view.camera_event(event)
+                    if event.type in (pg.QUIT, pg.WINDOWCLOSE) or (
+                        event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE
+                    ):
+                        pipe.send(False)
+                        return
+                pipe.send(True)
+                batch, samples, status = pipe.recv()
+                rows.extend(batch)
+                for key, values in samples.items():
+                    meta[key].extend(values)
+                meta.update(status)
+                view.draw(rows, len(rows) - 1)
+                clock.tick(60)
+        except (EOFError, BrokenPipeError, ConnectionResetError):
+            return
 
 
 def replay(path):

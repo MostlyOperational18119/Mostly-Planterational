@@ -17,7 +17,7 @@ BAR_SIZE = (0.38, 4.72, 0.97)
 LIP_SIZE = (0.69, 7.44, 0.245)
 HALF_WIDTH = 4.55
 # Provisional linkage curves. Zero radians is the CAD pose. The raised
-# positions fold the assembly inside the measured rear wall clearance.
+# positions fold the assembly inside the measured front wall clearance.
 ARM_UP, NECTAR, POLLEN = 2.0, 0.27, 0.0
 RAMP_UP, RAMP_DOWN = 2.1, -0.235
 # Servo presets from Intake.java.
@@ -94,7 +94,7 @@ class Intake:
             lip = self.d.geom_xpos[self.lip, :2] / INCH
             for flower in FLOWERS:
                 dx, dy = flower - lip
-                if not (0 < -c * dx - s * dy < 4.15 and abs(-s * dx + c * dy) < 4.5):
+                if not (0 < c * dx + s * dy < 4.15 and abs(-s * dx + c * dy) < 4.5):
                     continue
                 for i, (kind, _) in enumerate(START):
                     if kind != "Pollen" or i in game.supply or i in game.held:

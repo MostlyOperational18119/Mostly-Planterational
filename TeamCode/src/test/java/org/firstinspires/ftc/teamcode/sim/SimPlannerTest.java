@@ -38,6 +38,15 @@ public class SimPlannerTest {
         }
     }
 
+    @Test public void farTagsRequireFacingTheHiveAndBeingInsideThePitchedView() {
+        SimPlanner auto = new SimPlanner(Alliance.RED, FieldMap.Start.AUDIENCE);
+        double tip = Math.toRadians(-30);
+        assertEquals(4, auto.frame(new Pose(124, 84.75, Math.PI), tip).build().tagCount());
+        assertEquals(0, auto.frame(new Pose(124, 84.75, 0), tip).build().tagCount());
+        // Directly beneath the high row, it is above the top edge of the image.
+        assertEquals(0, auto.frame(new Pose(86, 84.75, Math.PI), tip).build().tagCount());
+    }
+
     @Test public void scoringStartFacesAwayFromTags() {
         SimPlanner auto = new SimPlanner(Alliance.RED, FieldMap.Start.SCORING);
         assertEquals(0, auto.frame(auto.start, Math.toRadians(30)).build().tagCount());

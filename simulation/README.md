@@ -1,7 +1,7 @@
 # Wall-E desktop simulator
 
 Run the Java robot loop against a local MuJoCo field. This branch includes
-3D keyboard/gamepad driving, test routes, contact detection and offline replay.
+live 3D autos, keyboard/gamepad driving, contact detection and offline replay.
 Nothing connects to a Control Hub. Desktop libraries stay out of the APK.
 
 ## Start from the repository root
@@ -43,7 +43,7 @@ The robot always drives relative to its own heading, regardless of the view.
 | 3 | Chase the robot and turn with it |
 | 4 | Orbit the HIVE pivots |
 | 5 | Side view along the shot trajectory |
-| 6 | Close-up of the rear intake and ramp |
+| 6 | Close-up of the front intake and ramp |
 | Left drag / scroll | Orbit / zoom |
 | C | Show the recorded collision outlines through the 3D models |
 | Tab | Switch between 3D and the overhead map |
@@ -85,10 +85,10 @@ This demo uses the same fake SDK buttons as live driving. It lowers the ramp,
 approaches the flower, takes four Pollen, moves away, folds the ramp, lowers
 the intake to Pollen height and reverses the roller to eject.
 
-For manual practice, run `./simulation/run live --start 21 48.6` and press
+For manual practice, run `./simulation/run live --start 21 48.6 --heading 180` and press
 **6**. Leave the roller raised, press **Up** to deploy the ramp, hold **R**
-and reverse slowly toward the flower with **Shift + S**. Stop when the held
-count starts rising. Pull clear with **W** before folding the ramp with **Up**.
+and drive slowly toward the flower with **Shift + W**. Stop when the held
+count starts rising. Pull clear with **S** before folding the ramp with **Up**.
 The ramp sweeps farther out during deployment than at its final position.
 
 For loose Pollen, keep the ramp up and press **Right** to lower the roller.
@@ -114,14 +114,25 @@ roller speed and flower reach against the robot before relying on clearances.
 ## Run the planner autos
 
 ```sh
-./simulation/run auto --alliance red --start audience
+./simulation/run auto --live --alliance red --start audience
 ./simulation/run replay simulation/runs/auto-red-audience-measured.csv
 ./simulation/run auto --alliance blue --start scoring
 ./simulation/run replay simulation/runs/auto-blue-scoring-measured.csv
 ```
 
-Both alliances support both starts. The default is red audience. Runs are
-headless and paced in real time. The replay opens in Field view. The teal
+Both alliances support both starts. The default is red audience. Add `--live`
+to watch from Field view. Press **5** for the shot, **6** for pickup, or **1**
+to return to the field. The planner controls the robot throughout. **Esc** or
+closing the window ends the run and saves a partial replay. The window closes
+automatically when the run ends. Omit `--live` to run headless.
+
+The match clock starts after the viewer loads. A separate process draws the
+latest state while the simulator records every controller sample. Replay
+the saved run to pause or step through it. Older recordings preserve their
+original robot orientation and trajectories. Run the auto again to see the
+corrected intake and launcher alignment.
+
+The replay opens in Field view. The teal
 outline marks the alliance loading zone. Gold timeline ticks mark planner
 decisions and shot checks. Seek to a tick to compare the plan with the actual
 held and released counts. The final panel reports how the routine ended and
@@ -141,14 +152,15 @@ Parking uses GameRules and the measured robot rectangle at the physical pose,
 even with delayed odometry or an alternative collision hull.
 
 SimPlanner feeds the real Vision subsystem synthetic tag positions for the
-near end of the alliance HIVE, using its physical pivot angle and an estimated
-70° horizontal field of view. This assumes ideal visibility inside that cone,
-without camera latency, vertical clipping or detailed occlusion. The planner
+near end of the alliance HIVE, using its physical pivot angle. The Limelight
+looks forward over the hood at 45° up. The lens position uses the CAD camera
+centre, 5.73 in behind the robot centre and 11.94 in above the floor. The
+70° × 55° field of view is estimated. Camera latency and occlusion are omitted. The planner
 estimates inventory from pickup attempts. It receives no simulator piece count.
 
 **Back-wall pickup.** From the audience start the planner joins the lane
 32 in from the alliance wall, past the area where the tipped HIVE can drop
-Nectar. It reverses with the ramp up and the roller at Pollen height, then raises the roller for travel.
+Nectar. It drives intake-first with the ramp up and the roller at Pollen height, then raises the roller for travel.
 The 7.95 in centre line leaves only 0.825 in of nominal side clearance with
 the measured chassis. Check the odometry origin, actual roller reach and
 wall clearance before field use. The controller can reject a missed approach
@@ -162,7 +174,7 @@ flower when time allows.
 
 The old far-flower approach drove the chassis into the
 base at x = 129.8 in while trying to reach x = 131 in. Both flower pickups
-now approach square with the rear ramp lowered, stop driving during the
+now approach square with the front ramp lowered, stop driving during the
 dwell and pull clear before folding. The planner budgets the return to the
 staging pose, so a late second shot can lead directly to park. Both approaches
 target 18.35 in from the wall at 6 in/s and release the drive within 0.25 in
@@ -195,7 +207,10 @@ The simulator returns flywheel speed to the fake motor encoder every cycle.
 Java runs Outtake, ShootingRoutines.feed, Transfer, OutGate and Intake. The
 gate opens after the Java speed and settle checks. Pollen leaves the front
 of the queue with the robot's linear and rotational velocity plus the
-wheel-driven launch velocity. Nectar at the front blocks shooting. Each
+wheel-driven launch velocity. The ball leaves tangent to the hood toward
+the intake, opposite the Limelight mount. Heading zero shoots along +X.
+The launcher has no target input. To deliberately shoot away from the red
+HIVE, try `./simulation/run shoot --heading 180 --label away`. Nectar at the front blocks shooting. Each
 release removes energy from the wheel. MuJoCo handles gravity, collisions
 and tray motion, with approximate quadratic drag during flight.
 
@@ -330,8 +345,7 @@ collisions, including the direct flower route. The third is the team's JVM suite
 
 From the repository root, try `./simulation/run wall --body Assembly` or
 `./simulation/run turn --body Drivetrain`. These load the GLB on each launch.
-The desktop model assumes GLB -Z is robot forward and -X is left. Confirm the
-camera direction and intake pose before interpreting field clearances. The
+The intake end (GLB +Z) is robot forward and GLB +X is left. The
 simulator excludes articulated parts from the fixed Assembly hull. The
 standalone footprint report still measures the complete exported pose.
 The full outline is longer than the measured robot. Some near-wall starting

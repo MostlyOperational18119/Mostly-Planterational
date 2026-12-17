@@ -2,6 +2,9 @@
 
 Local changes are on `feat/robot-simulation`. No robot deployment or push.
 
+> These results predate the CAD orientation correction. The current planner
+> approaches pickups intake-first. Rerun before comparing clearances.
+
 ## Morning results
 
 All 24 final runs collected four Pollen and parked without reported contact

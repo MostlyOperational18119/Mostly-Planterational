@@ -196,7 +196,7 @@ class Game:
                 np.linalg.norm(roller - origin) + 3.9,
                 np.linalg.norm(self.d.geom("lip").xpos[:2] / INCH - origin) + 2.6,
             )
-            target = origin - reach * forward
+            target = origin + reach * forward
             if np.any(target < 2) or np.any(target > 142):
                 return
             if any(np.linalg.norm(target - flower) < 5 for flower in FLOWERS):
@@ -205,7 +205,7 @@ class Game:
             if np.min(np.linalg.norm(self.balls[:, :3] / INCH - pos, axis=1)) < 3.65:
                 return
             self.place(self.held.pop(), pos)
-            self.velocities[i, :2] = self.d.qvel[:2] - 0.85 * forward
+            self.velocities[i, :2] = self.d.qvel[:2] + 0.85 * forward
         else:
             return
         self.next_transfer = self.d.time + 0.18

@@ -57,6 +57,25 @@ class LauncherTest(unittest.TestCase):
         self.assertGreater(velocity[2], 0)
         self.assertTrue(np.isfinite(velocity).all())
 
+    def test_far_side_shot_follows_intake_even_when_aimed_away(self):
+        for heading, direction in ((0, 1), (math.pi, -1)):
+            with self.subTest(heading=heading):
+                field = Field(footprint("measured"), (124, 84.75), heading)
+                game = field.game
+                game.preload(1)
+                piece = game.held.pop()
+                game.launcher.rpm = 2450
+                game.launcher.release(game, piece)
+                start = game.balls[piece, :3].copy()
+                for _ in range(100):
+                    field.step(0, 0, 0)
+                dx, dy, dz = (game.balls[piece, :3] - start) / INCH
+                roller = field.data.geom("rubber").xpos
+                self.assertGreater((roller[0] - start[0]) * dx, 0)
+                self.assertGreater(direction * dx, 12)
+                self.assertAlmostEqual(dy, 0, delta=0.01)
+                self.assertGreater(dz, 10)
+
     def test_nectar_blocks_the_feed(self):
         self.game.held.clear()
         i = next(i for i in self.game.supply if START[i][0] == "Red Nectar")

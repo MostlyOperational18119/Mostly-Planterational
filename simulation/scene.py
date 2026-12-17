@@ -204,14 +204,15 @@ def simple_field(meta):
 
 
 class Camera:
-    def __init__(self):
+    def __init__(self, alliance="red"):
+        self.alliance = alliance
         self.preset("follow")
 
     def preset(self, mode):
         self.mode = mode
         self.yaw, self.pitch, self.distance = {
             "intake": (1.8, 0.44, 32),
-            "shot": (1.85, 0.17, 91),
+            "shot": (1.85 if self.alliance == "red" else 1.85 + math.pi, 0.17, 96),
             "hive": (2.45, 0.95, 82),
             "field": (-1.57, 1.10, 203),
             "follow": (-2.26, 0.64, 44),
@@ -233,7 +234,7 @@ class Camera:
             target = np.array([x + 24 * math.cos(heading), y + 24 * math.sin(heading), 33])
         if self.mode == "intake":
             target = np.array([x - 5 * math.cos(heading), y - 5 * math.sin(heading), 5])
-        a = self.yaw + (heading if self.mode in ("chase", "shot", "intake") else 0)
+        a = self.yaw + (heading if self.mode in ("chase", "intake") else 0)
         r = math.cos(self.pitch)
         eye = target + self.distance * np.array(
             [r * math.cos(a), r * math.sin(a), math.sin(self.pitch)]
@@ -251,10 +252,10 @@ class Camera:
         return eye, projection @ look_at(eye, target)
 
 
-def wheel_step(before, after, centres):
+def wheel_step(before, after, centres, cad_yaw=0):
     """Mecanum no-slip approximation, integrated from measured body motion."""
     dx, dy, da = np.subtract(after[1:4], before[1:4])
-    angle = before[3] + da / 2
+    angle = before[3] + da / 2 + cad_yaw
     c, s = math.cos(angle), math.sin(angle)
     forward, left = c * dx + s * dy, -s * dx + c * dy
     x, y = centres[:, 0], centres[:, 1]
@@ -331,7 +332,8 @@ def simple_intake():
 
 class Scene:
     def __init__(self, meta, size=(648, 648)):
-        self.camera = Camera()
+        self.camera = Camera(meta.get("alliance", "red"))
+        self.cad_yaw = meta.get("cad_yaw", 0)
         try:
             self.ctx = ctx = gl.create_standalone_context(require=330)
         except Exception as exc:
@@ -469,13 +471,15 @@ class Scene:
     def draw(self, rows, index):
         row = rows[index]
         x, y, a = row[1:4]
-        eye, camera = self.camera.transform(x, y, a, self.size[0] / self.size[1])
-        bodies = [np.eye(4), pose(x, y, a)]
+        view_angle = a + self.cad_yaw if self.camera.mode == "intake" else a
+        eye, camera = self.camera.transform(x, y, view_angle, self.size[0] / self.size[1])
+        bodies = [np.eye(4), pose(x, y, a + self.cad_yaw)]
         if self.centres is not None:
             # Cache angles by sample so seeking backwards exactly restores wheel pose.
             while len(self.spins) <= index:
                 j = len(self.spins)
-                self.spins.append(self.spins[-1] + wheel_step(rows[j - 1], rows[j], self.centres))
+                step = wheel_step(rows[j - 1], rows[j], self.centres, self.cad_yaw)
+                self.spins.append(self.spins[-1] + step)
             for centre, spin in zip(self.centres, self.spins[index]):
                 bodies.append(bodies[1] @ axle(centre, spin))
         if self.mechanism is not None or self.centres is not None:
@@ -532,7 +536,7 @@ class Scene:
         hull = np.array([[u, v, 0.3, 1] for u, v in self.meta["hull"] + [self.meta["hull"][0]]])
         self.line((hull @ bodies[1].T)[:, :3], (1, 0.2, 0.1) if row[-1] else (0.2, 1, 0.81))
         if self.meta["delay_ms"] or self.meta["odom_scale"] != 1:
-            self.line((hull @ pose(*row[14:17]).T)[:, :3], (1, 0.74, 0.2))
+            self.line((hull @ pose(*row[14:16], row[16] + self.cad_yaw).T)[:, :3], (1, 0.74, 0.2))
         if self.overlay:
             self.ctx.disable(gl.DEPTH_TEST)
             if self.mechanism is not None:

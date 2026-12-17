@@ -10,7 +10,7 @@ from world import INCH, Field, footprint
 
 
 def field_at(x=24, y=24):
-    return Field(footprint("measured"), (x, y))
+    return Field(footprint("measured"), (x, y), math.pi)
 
 
 def advance(field, steps, power=0, servo=0):
@@ -78,7 +78,7 @@ class PieceTest(unittest.TestCase):
         advance(f, 150, 0.8, 0.15)
         self.assertFalse(f.game.held)
         for j in range(850):
-            f.step(-0.12 if 280 <= j < 460 else 0, 0, 0, 0.8, 0.15, ramp=0.75)
+            f.step(0.12 if 280 <= j < 460 else 0, 0, 0, 0.8, 0.15, ramp=0.75)
         self.assertEqual(len(f.game.held), 4)
         i = f.game.held[-1]
         f.data.qpos[0] = 35 * INCH

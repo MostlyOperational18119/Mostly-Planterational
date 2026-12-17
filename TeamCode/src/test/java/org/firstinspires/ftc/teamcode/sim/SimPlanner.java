@@ -15,6 +15,12 @@ import org.firstinspires.ftc.teamcode.util.Timeouts;
 /** Desktop equivalent of PlannerAutoBase. The world uses red coordinates throughout. */
 final class SimPlanner {
     private static final long DEADLINE_MS = 28_000;
+    // Approximate lens by the CAD camera centre, in robot inches. It looks
+    // over the hood toward the intake. FOV estimates await pipeline calibration.
+    private static final double CAMERA_X = -5.73, CAMERA_Z = 11.94;
+    private static final double PITCH = Math.toRadians(45);
+    private static final double HALF_WIDTH = Math.tan(Math.toRadians(35));
+    private static final double HALF_HEIGHT = Math.tan(Math.toRadians(27.5));
     private final Alliance alliance;
     final Pose start;
     private final int sign;
@@ -74,7 +80,12 @@ final class SimPlanner {
         for (int i = 0; i < 4; i++) {
             double lateral = dy - side * Cell.tagOffset(i);
             double x = c * dx + s * lateral, y = c * lateral - s * dx;
-            if (Math.abs(y) < x * Math.tan(Math.toRadians(35))) {
+            double forward = x - CAMERA_X, up = z - CAMERA_Z;
+            double depth = forward * Math.cos(PITCH) + up * Math.sin(PITCH);
+            double vertical = up * Math.cos(PITCH) - forward * Math.sin(PITCH);
+            // Clip in optical coordinates. The real Limelight reports robot coordinates.
+            if (depth > 0 && Math.abs(y) < depth * HALF_WIDTH
+                    && Math.abs(vertical) < depth * HALF_HEIGHT) {
                 frame.tag(cell.firstTagId + i, x, y, z);
             }
         }
