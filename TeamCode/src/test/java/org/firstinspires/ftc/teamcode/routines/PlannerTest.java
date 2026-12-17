@@ -88,6 +88,19 @@ public class PlannerTest {
     }
 
     @Test
+    public void farFlowerMustLeaveTimeToPullClearAndPark() {
+        Planner.Situation s = afterThePreload(20_860);
+        s.pose = FieldMap.shotSpots().get(1).pose;
+        s.pickups.remove(0); // line already swept
+        assertEquals(Planner.Kind.PARK, Planner.decide(s).kind);
+
+        s.elapsedMs -= 1500;
+        Planner.Plan pickup = Planner.decide(s);
+        assertEquals(Planner.Kind.COLLECT, pickup.kind);
+        assertEquals("far flower", pickup.pickup.name);
+    }
+
+    @Test
     public void withTheLineTakenTheNearFlowerBeatsTheFarOne() {
         Planner.Situation s = afterThePreload(0);
         s.pickups.remove(0);                            // the back-wall line

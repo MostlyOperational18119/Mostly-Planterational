@@ -41,6 +41,8 @@ public final class Planner {
     public static double DRIVE_OVERHEAD_MS = 800;
     /** Extra time for the separate turn and strafe into the back-wall lane. */
     public static double LINE_ALIGN_MS = 500;
+    /** Let the ramp swing down while clear of the flower base. */
+    public static double FLOWER_DEPLOY_MS = 400;
     /** Aiming, ranging and spin-up before the feed, ms (beyond the settle). */
     public static double AIM_ALLOWANCE_MS = 1500;
     /** Kept in hand when checking that the park still fits, ms. */
@@ -123,13 +125,14 @@ public final class Planner {
         for (FieldMap.Pickup p : s.pickups) {
             if (s.held + p.expected > GameRules.MAX_POSSESSION) continue;   // possession limit
             Router.Route there = Router.route(s.pose, p.from);
+            Pose exit = p.flower ? p.from : p.to;
             double step = driveMs(there) + collectMs(p);
             if (stageLineTurn(s.pose, p)) step += LINE_ALIGN_MS;
             // For a carry into TeleOp, consider only the quickest pickup. Don't detour to
             // a farther one just because it ends closer to park.
             if (step < cheapestPickupMs) {
                 cheapestPickupMs = step;
-                double withPark = step + parkMs(p.to);
+                double withPark = step + parkMs(exit);
                 carry = withPark <= left ? new Plan(Kind.COLLECT, null, p, p.from, there, step,
                         String.format("intake + park, %.1fs of %.1fs", withPark / 1000, left / 1000))
                         : null;
@@ -137,7 +140,7 @@ public final class Planner {
 
             double after = Double.POSITIVE_INFINITY;
             for (FieldMap.ShotSpot spot : candidateSpots(s)) {
-                after = Math.min(after, driveMs(Router.route(p.to, spot.pose))
+                after = Math.min(after, driveMs(Router.route(exit, spot.pose))
                         + shotMs(s.held + p.expected) + parkMs(spot.pose));
             }
             if (step + after <= left && (best == null || step < best.ms)) {
@@ -200,7 +203,9 @@ public final class Planner {
     }
 
     static double collectMs(FieldMap.Pickup p) {
-        return p.from.distance(p.to) / p.speedInPerS * 1000 + dwellMs(p) + DRIVE_OVERHEAD_MS;
+        double leg = p.from.distance(p.to) / p.speedInPerS * 1000;
+        if (p.flower) return FLOWER_DEPLOY_MS + 2 * leg + dwellMs(p) + DRIVE_OVERHEAD_MS;
+        return leg + dwellMs(p) + DRIVE_OVERHEAD_MS;
     }
 
     /** How long the intake keeps running at the end of a pickup: a flower takes longer. */

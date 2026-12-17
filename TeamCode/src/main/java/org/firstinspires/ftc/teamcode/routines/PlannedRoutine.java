@@ -56,6 +56,9 @@ public final class PlannedRoutine {
     /** Stop the back-wall sweep on first entry, without settling against the corner. */
     public static double LINE_STOP_TOLERANCE_IN = 1.5;
 
+    /** Release the drive before the deployed lip reaches the flower base. */
+    public static double FLOWER_STOP_TOLERANCE_IN = 0.65;
+
     /** Where along a drive the robot may start turning (fraction of its length): not at a wall. */
     public static double TURN_FROM = 0.15;
     /** ...and by when the turn is done, so it arrives already facing the goal. */
@@ -77,8 +80,8 @@ public final class PlannedRoutine {
     private boolean finished;
     /** Set by the shot's decision, read when the shot step ends. */
     private Boolean shot;
-    private boolean missedLine;
-    private String lineResult = "";
+    private boolean missedPickup;
+    private String pickupResult = "";
 
     private PlannedRoutine(Robot r, Alliance alliance, double deadlineMs,
                            Consumer<Boolean> onDecided) {
@@ -145,7 +148,7 @@ public final class PlannedRoutine {
                 shot = null;
                 break;
             case COLLECT:
-                if (missedLine) {
+                if (missedPickup) {
                     situation.pickups.clear(); // park without crediting an unattempted pickup
                     break;
                 }
@@ -170,7 +173,7 @@ public final class PlannedRoutine {
         situation.elapsedMs = (System.nanoTime() - startNanos) / 1e6;
         situation.deadlineMs = deadlineMs;
         plan = Planner.decide(situation);
-        onPlan.accept(String.format("%.1fs: %s", situation.elapsedMs / 1000, plan) + lineResult);
+        onPlan.accept(String.format("%.1fs: %s", situation.elapsedMs / 1000, plan) + pickupResult);
         step = commandFor(plan);
         step.start();
     }
@@ -180,7 +183,7 @@ public final class PlannedRoutine {
             double budget = Planner.driveMs(p.route) + Planner.LINE_ALIGN_MS;
             return stagedPickup(r, situation.pose, p.pickup,
                     budget * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS,
-                    result -> lineResult = "\n" + result, () -> missedLine = true);
+                    result -> pickupResult = "\n" + result, () -> missedPickup = true);
         }
         Command drive = Timeouts.limit(r.drive.follow(path(p.route)),
                 Planner.driveMs(p.route) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS);
@@ -195,7 +198,15 @@ public final class PlannedRoutine {
                                 }));
             case COLLECT:
                 FieldMap.Pickup pickup = p.pickup;
-                return Groups.sequential(drive, collect(r, pickup, result -> lineResult = "\n" + result));
+                Command collect = collect(r, pickup, result -> pickupResult = "\n" + result,
+                        () -> missedPickup = true);
+                if (!pickup.flower) return Groups.sequential(drive, collect);
+                return Groups.sequential(drive, Commands.conditional(
+                        () -> aligned(r.drive.pose(), pickup.from), collect,
+                        Commands.instant(() -> {
+                            missedPickup = true;
+                            pickupResult = "\n" + pickup.name + ": alignment missed, skipping pickup";
+                        })));
             default:
                 return drive;
         }
@@ -228,23 +239,36 @@ public final class PlannedRoutine {
 
     /** Run the pickup leg and keep the intake running through the dwell. */
     static Command collect(Robot r, FieldMap.Pickup pickup, Consumer<String> report) {
+        return collect(r, pickup, report, () -> {});
+    }
+
+    private static Command collect(Robot r, FieldMap.Pickup pickup, Consumer<String> report,
+                                   Runnable onMiss) {
         Path along = Paths.line(pickup.from, pickup.to).constant(pickup.from)
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(pickup.speedInPerS));
-        double tolerance = LINE_STOP_TOLERANCE_IN;
-        Command sweep = pickup.flower ? r.drive.follow(along)
-                : r.drive.followUntilNear(along, pickup.to, tolerance, end -> {
-                    double error = r.drive.pose().distance(pickup.to);
-                    String reason = end != EndCondition.NATURALLY ? "timeout"
-                            : error <= tolerance ? "in range" : "follower ended";
-                    report.accept(String.format("Back-wall line: %s, %.1f in left", reason, error));
-                });
-        double timeout = Planner.collectMs(pickup) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS;
+        double tolerance = pickup.flower ? FLOWER_STOP_TOLERANCE_IN : LINE_STOP_TOLERANCE_IN;
+        Command sweep = r.drive.followUntilNear(along, pickup.to, tolerance, end -> {
+            double error = r.drive.pose().distance(pickup.to);
+            String reason = end != EndCondition.NATURALLY ? "timeout"
+                    : error <= tolerance ? "in range" : "follower ended";
+            if (pickup.flower && error > tolerance) onMiss.run();
+            report.accept(String.format("%s: %s, %.1f in left", pickup.name, reason, error));
+        });
+        // Bound each flower leg separately. Never spend the dwell and retreat budget pushing in.
+        double timeout = pickup.flower
+                ? pickup.from.distance(pickup.to) / pickup.speedInPerS * 1000 + Planner.DRIVE_OVERHEAD_MS
+                : Planner.collectMs(pickup) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS;
         Command intake = Groups.deadline(
                 Groups.sequential(Timeouts.limit(sweep, timeout), Commands.waitMs(Planner.dwellMs(pickup))),
                 r.intake.collect());
-        return pickup.flower
-                ? Groups.sequential(r.intake.setFlower(), intake, r.intake.setWall())
-                : intake;
+        if (!pickup.flower) return intake;
+
+        // The lip swings farther out as it folds. Pull straight clear before lifting or turning.
+        Path out = Paths.line(pickup.to, pickup.from).constant(pickup.from)
+                .with(Constants.foresightConfig.maxVelocityConstraint.at(pickup.speedInPerS));
+        return Groups.sequential(r.intake.setFlower(), Commands.waitMs(Planner.FLOWER_DEPLOY_MS),
+                intake, Timeouts.limit(r.drive.followUntilNear(out, pickup.from, 1, end -> {}), timeout),
+                r.intake.setWall());
     }
 
     /**

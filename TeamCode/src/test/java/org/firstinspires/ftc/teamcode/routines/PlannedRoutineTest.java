@@ -13,6 +13,7 @@ import org.firstinspires.ftc.teamcode.field.FieldMap;
 import org.firstinspires.ftc.teamcode.field.GameRules;
 import org.firstinspires.ftc.teamcode.field.Router;
 import org.firstinspires.ftc.teamcode.sim.SimRobot;
+import org.firstinspires.ftc.teamcode.subsystems.Intake;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -37,7 +38,7 @@ public class PlannedRoutineTest {
         SimRobot sim = new SimRobot(start);
         Router.Route route = Router.route(start, FieldMap.park(start.heading()));
         Command drive = sim.robot.drive.follow(PlannedRoutine.path(route));
-        FieldMap.Box flower = FieldMap.Box.fromWalls(44.5, 49.5, 0, 5);
+        FieldMap.Box flower = FieldMap.nearFlower();
         drive.schedule();
         assertTrue(sim.cycleUntil(() -> {
             FieldMap.Box robot = FieldMap.footprint(sim.pose());
@@ -84,6 +85,32 @@ public class PlannedRoutineTest {
         }, 4000));
         assertEquals(0, sim.pose().distance(line.from), 1.1);
         assertEquals(line.from.heading(), sim.pose().heading(), Math.toRadians(3));
+    }
+
+    @Test
+    public void flowersStopWithRearRampInReachThenPullClearBeforeFolding() {
+        for (FieldMap.Pickup flower : FieldMap.pickups()) {
+            if (!flower.flower) continue;
+            SimRobot sim = new SimRobot(flower.from);
+            List<String> reports = new ArrayList<>();
+            Command pickup = PlannedRoutine.collect(sim.robot, flower, reports::add);
+            pickup.schedule();
+            assertTrue(sim.cycleUntil(() -> !reports.isEmpty(), 3000));
+            assertTrue(reports.toString(), reports.get(0).contains("in range"));
+            sim.cycles(4);
+            assertFalse(sim.drivetrain.isCommandingMotion());
+            assertEquals(Intake.RAMP_DOWN, sim.rampServo.position(), 0);
+            // Rear lip projects toward the stack, with clearance for the base.
+            Pose p = sim.pose();
+            double lipX = p.x() - 10.6 * Math.cos(p.heading());
+            double lipY = p.y() - 10.6 * Math.sin(p.heading());
+            assertEquals(136.6, Math.max(lipX, lipY), 1);
+            assertEquals(48.6, lipX > lipY ? 144 - lipY : lipX, 1);
+            assertTrue(sim.cycleUntil(() -> !pickup.isScheduled(), 3500));
+            sim.cycles(3);
+            assertEquals(0, sim.pose().distance(flower.from), 1.5);
+            assertEquals(Intake.RAMP_UP, sim.rampServo.position(), 0);
+        }
     }
 
     @Test
