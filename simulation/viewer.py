@@ -8,6 +8,10 @@ import os
 import sys
 from pathlib import Path
 
+import numpy as np
+
+from game import PIECES, START
+
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"  # stdout carries the physics protocol
 import pygame as pg
 from pygame._sdl2 import controller
@@ -42,6 +46,8 @@ class Viewer:
         self.map = self.scene is None
         self.meta = meta
         self.replay = replay
+        self.feeds = []
+        self.hive = int(meta.get("alliance") == "blue")
         self.pad = None
         if not replay:
             controller.init()
@@ -75,7 +81,7 @@ class Viewer:
                 self.map = not self.map
             if event.key == pg.K_c:
                 self.scene.overlay = not self.scene.overlay
-            modes = {pg.K_1: "field", pg.K_2: "follow", pg.K_3: "chase"}
+            modes = {pg.K_1: "field", pg.K_2: "follow", pg.K_3: "chase", pg.K_4: "hive"}
             if event.key in modes:
                 self.map = False
                 camera.preset(modes[event.key])
@@ -88,6 +94,11 @@ class Viewer:
     def controls(self):
         for event in pg.event.get():
             self.camera_event(event)
+            if event.type == pg.KEYDOWN:
+                if event.key == pg.K_h:
+                    self.hive = 1 - self.hive
+                if event.key in (pg.K_p, pg.K_n):
+                    self.feeds.append((self.hive, event.key == pg.K_n))
             if event.type in (pg.QUIT, pg.WINDOWCLOSE) or (
                 event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE
             ):
@@ -155,7 +166,9 @@ class Viewer:
             win.blit(pg.image.frombytes(frame, self.scene.size, "RGBA", True), self.px(28, 64))
         if self.scene:
             mode = "MAP" if self.map else self.scene.camera.mode.upper()
-            self.text(550, 24, f"{mode}    /    1  Field     2  Follow     3  Chase", 22, GOLD)
+            self.text(
+                550, 24, f"{mode}    /    1  Field     2  Follow     3  Chase     4  HIVE", 18, GOLD
+            )
             self.text(
                 28,
                 720,
@@ -191,6 +204,23 @@ class Viewer:
             )
             self.text(953, top, f"{value:+.2f}")
         self.text(708, 446, f"Intake servo   {servo:.2f}     Ramp   {ramp:.2f}")
+        if "game" in self.meta:
+            red, blue, held = self.meta["game"][index][:3]
+            self.text(
+                708,
+                476,
+                f"HIVE    Red {math.degrees(red):+.1f}°    Blue {math.degrees(blue):+.1f}°    Held {int(held)}/4",
+                18,
+                TEAL,
+            )
+            if not self.replay:
+                self.text(
+                    708,
+                    722,
+                    f"H  Target {('Red', 'Blue')[self.hive]}     P  Drop Pollen     N  Drop Nectar",
+                    18,
+                    GOLD,
+                )
         self.text(708, 509, "REPLAY CONTROLS" if self.replay else "DRIVER CONTROLS", 18, MUTED)
         hints = (
             [
@@ -245,6 +275,17 @@ class Viewer:
             pg.draw.rect(win, color, rect)
             if w == 45:
                 self.text(28 + cx * 4.5 - 45, 712 - cy * 4.5 - 7, "HIVE ZONE", 18)
+        if "game" in self.meta:
+            positions = self.meta["game"][index][3:].reshape(-1, 3)
+            colors = {"Pollen": GOLD, "Blue Nectar": "#508aff", "Red Nectar": RED}
+            for (kind, _), (bx, by, bz) in zip(START, positions):
+                if 0 <= by <= 144:
+                    pg.draw.circle(
+                        win,
+                        colors[kind],
+                        screen(bx, by),
+                        round(self.scale * 2.25 * PIECES[kind][0]),
+                    )
         if self.meta.get("via"):
             plan = [screen(rows[0][1], rows[0][2])]
             for tx, ty, _ in self.meta["via"]:
@@ -283,6 +324,11 @@ def replay(path):
         reader = csv.reader(file)
         next(reader)
         rows = [[*map(float, row[:-1]), row[-1]] for row in reader]
+    if "game_version" in meta:
+        with np.load(path.with_suffix(".game.npz")) as data:
+            meta["game"] = data["frames"]
+        if meta["game_version"] != 1 or meta["game"].shape != (len(rows), 3 + 3 * len(START)):
+            raise ValueError("Incompatible game recording or mismatched replay files")
     times = [row[0] for row in rows]
     view = Viewer(meta, replay=True)
     clock = pg.time.Clock()

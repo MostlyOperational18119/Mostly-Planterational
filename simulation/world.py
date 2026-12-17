@@ -14,6 +14,7 @@ import mujoco
 import numpy as np
 
 from footprint import INCH, measure, read_parts
+from game import DAMPING, Game, game_xml
 
 # Inches, alliance frame. Retain the planner's conservative HIVE keep-outs.
 # The official STEP has Y up and its origin at field centre. Flower layer B
@@ -38,6 +39,7 @@ STARTS = {
     "corner": (9, 24),
     "drive": (24, 24),
     "live": (24, 24),
+    "hive": (24, 24),
     "route": (24, 24),
 }
 COLUMNS = [
@@ -78,6 +80,13 @@ class Field:
     def __init__(self, hull, start):
         boxes = []
         for name, (x, y, w, h) in BOXES.items():
+            # Chassis keep-outs stay solid. Thin perimeter panels separately
+            # contain game pieces without reaching into the sideline supply.
+            if name in ("back", "far", "right", "alliance"):
+                wx, wy = (x - 72) * 72.35 / 73 + 72, (y - 72) * 72.35 / 73 + 72
+                boxes.append(
+                    f'<geom type="box" pos="{wx * INCH} {wy * INCH} {6 * INCH}" size="{(0.04 if w == 2 else 72) * INCH} {(0.04 if h == 2 else 72) * INCH} {6 * INCH}" contype="0" conaffinity="2"/>'
+                )
             boxes.append(
                 f'<geom name="{name}" type="box" pos="{x * INCH} {y * INCH} 0" '
                 f'size="{w * INCH / 2} {h * INCH / 2} .25"/>'
@@ -85,7 +94,7 @@ class Field:
         points = " ".join(f"{x} {y} {z}" for z in (-0.05, 0.05) for x, y in hull)
         self.model = mujoco.MjModel.from_xml_string(f"""
         <mujoco>
-          <option timestep="{STEP}" gravity="0 0 0"/>
+          <option timestep="{STEP}" gravity="0 0 -9.81"/>
           <default><geom friction=".35" solref=".008 1"/></default>
           <asset><mesh name="outline" vertex="{points}"/></asset>
           <worldbody>
@@ -95,39 +104,47 @@ class Field:
               <joint type="slide" axis="1 0 0"/>
               <joint type="slide" axis="0 1 0"/>
               <joint type="hinge" axis="0 0 1"/>
-              <geom name="chassis" type="mesh" mesh="outline"/>
+              <geom name="chassis" conaffinity="3" type="mesh" mesh="outline"/>
             </body>
+            {game_xml()}
           </worldbody>
         </mujoco>""")
         self.data = mujoco.MjData(self.model)
         self.data.qpos[:2] = np.asarray(start) * INCH
+        self.game = Game(self.data)
+        self.chassis = self.model.geom("chassis").id
         mujoco.mj_forward(self.model, self.data)
-        if self.data.ncon:
+        if self.contacts():
             raise ValueError("Start intersects an obstacle. Move the start or change footprint.")
 
     def state(self):
-        x, y, angle = self.data.qpos
-        vx, vy, omega = self.data.qvel
+        x, y, angle = self.data.qpos[:3]
+        vx, vy, omega = self.data.qvel[:3]
         return x / INCH, y / INCH, angle, vx / INCH, vy / INCH, omega
 
-    def step(self, forward, strafe, turn):
+    def step(self, forward, strafe, turn, intake=0, servo=0):
         # Closed-loop velocity approximation with finite traction. Linear speed
         # limits from Constants.foresightConfig, response times await field data.
         d = self.data
         c, s = math.cos(d.qpos[2]), math.sin(d.qpos[2])
-        vx, vy, omega = d.qvel
+        vx, vy, omega = d.qvel[:3]
         ax = (forward * 74.087 * INCH - (c * vx + s * vy)) / 0.095
         ay = (strafe * 58.215 * INCH - (-s * vx + c * vy)) / 0.115
         scale = MASS / max(1, math.hypot(ax, ay) / 6.0)
         d.qfrc_applied[0] = scale * (c * ax - s * ay)
         d.qfrc_applied[1] = scale * (s * ax + c * ay)
         d.qfrc_applied[2] = YAW_INERTIA * max(-30, min(30, (turn * 6.28 - omega) / 0.085))
+        self.game.step(intake, servo)
         mujoco.mj_step(self.model, d)
+        return self.contacts()
+
+    def contacts(self):
+        pairs = self.data.contact.geom
+        adjacent = pairs[(pairs == self.chassis).any(axis=1)]
         return {
             self.model.geom(i).name
-            for contact in d.contact
-            for i in contact.geom
-            if self.model.geom(i).name != "chassis"
+            for i in adjacent.ravel()
+            if i != self.chassis and self.model.geom(i).name
         }
 
 
@@ -159,9 +176,14 @@ def run(args):
     hull = footprint(args.body)
     start = args.start or STARTS[args.scenario]
     field = Field(hull, start)
+    field.game.damping = args.damper
+    field.game.alliance = args.alliance
     odometry = Odometry(start, args.delay_ms, args.odom_scale)
     meta = {
         "scenario": args.scenario,
+        "damper": args.damper,
+        "alliance": args.alliance,
+        "game": [],
         "body": args.body,
         "boxes": BOXES,
         "via": args.via,
@@ -174,9 +196,13 @@ def run(args):
         from viewer import Viewer
 
         view = Viewer(meta)
-    scenario = {"live": "manual", "wall": "manual", "drive": "manual", "corner": "turn"}.get(
-        args.scenario, args.scenario
-    )
+    scenario = {
+        "hive": "manual",
+        "live": "manual",
+        "wall": "manual",
+        "drive": "manual",
+        "corner": "turn",
+    }.get(args.scenario, args.scenario)
     print(scenario)
     if scenario == "route":
         print(len(args.via))
@@ -190,6 +216,7 @@ def run(args):
     epoch = time.monotonic()
     next_draw = 0
     closing = False
+    drops = 0
     while True:
         # Advance under the previous command to the next measured sensor time.
         # Pedro and Ivy use JVM wall time. Avoid simulating an entire debugger pause.
@@ -200,7 +227,11 @@ def run(args):
         target = now - epoch
         contacts = set()
         while field.data.time + STEP <= target:
-            contacts.update(field.step(*output[:3]))
+            if args.scenario == "hive" and drops < 3 and field.data.time >= 0.3 + 0.6 * drops:
+                if not field.game.feed(int(args.alliance == "blue")):
+                    raise RuntimeError("HIVE feed failed")
+                drops += 1
+            contacts.update(field.step(*output[:5]))
         t = field.data.time
         state = field.state()
         x, y, *_ = state
@@ -214,11 +245,15 @@ def run(args):
                 closing = True
             else:
                 sticks, buttons = controls
+                for hive, nectar in view.feeds:
+                    field.game.feed(hive, nectar)
+                view.feeds.clear()
         sensed = odometry.read(t, state)
         print(*sensed, *sticks, buttons)
         output = list(map(float, input().split()))
         if len(output) != 7 or not all(map(math.isfinite, output)):
             raise ValueError(f"Invalid actuator frame {output}")
+        meta["game"].append(field.game.snapshot())
         rows.append(
             [
                 t,
@@ -244,6 +279,8 @@ def run(args):
         suffix = f"-{args.delay_ms:g}ms-{args.odom_scale:g}x"
     path = Path("runs") / f"{args.label or args.scenario}-{args.body}{suffix}.csv"
     path.parent.mkdir(exist_ok=True)
+    np.savez_compressed(path.with_suffix(".game.npz"), frames=np.asarray(meta.pop("game")))
+    meta["game_version"] = 1
     path.with_suffix(".json").write_text(json.dumps(meta))
     with path.open("w", newline="") as file:
         writer = csv.writer(file)
@@ -289,11 +326,17 @@ if __name__ == "__main__":
     parser.add_argument(
         "--fail-on-contact", action="store_true", help="fail after saving the trace"
     )
+    parser.add_argument(
+        "--damper", type=float, default=DAMPING, help="970A compression damping in N s/m"
+    )
+    parser.add_argument("--alliance", choices=["red", "blue"], default="red")
     parser.add_argument("--seconds", type=float)
     parser.add_argument("--delay-ms", type=float, default=0, help="odometry latency")
     parser.add_argument("--odom-scale", type=float, default=1, help="linear odometry multiplier")
     with redirect_stdout(sys.stderr):  # keep argparse help out of the JVM protocol
         args = parser.parse_args()
+    if not math.isfinite(args.damper) or args.damper < 0:
+        parser.error("Expected finite nonnegative damping")
     if args.label and not all(c.isalnum() or c in "-_" for c in args.label):
         parser.error("Use letters, digits, dashes and underscores in the label")
     if bool(args.via) != (args.scenario == "route"):

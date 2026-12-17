@@ -34,11 +34,11 @@ def glb_header(file):
     return doc, base
 
 
-def instances(doc, *, wheel_groups=False):
+def instances(doc, *, moving_groups=False):
     """Yield mesh instances with composed glTF transforms."""
     from scipy.spatial.transform import Rotation
 
-    def visit(index, parent, drive, wheel=None):
+    def visit(index, parent, drive, group=None):
         node = doc["nodes"][index]
         name = node.get("name", "")
         if "matrix" in node:
@@ -52,12 +52,16 @@ def instances(doc, *, wheel_groups=False):
         world = parent @ local
         drive = drive or name.startswith("NEW DT ")
         if "Mecanum Wheel Set" in name:
-            wheel = index
+            group = index
+        elif name.startswith("am-5853-Red Hive"):
+            group = "red"
+        elif name.startswith("am-5853-Blue Hive"):
+            group = "blue"
         if "mesh" in node:
             instance = name, drive, node["mesh"], world
-            yield (*instance, wheel) if wheel_groups else instance
+            yield (*instance, group) if moving_groups else instance
         for child in node.get("children", []):
-            yield from visit(child, world, drive, wheel)
+            yield from visit(child, world, drive, group)
 
     for root in doc["scenes"][doc.get("scene", 0)]["nodes"]:
         yield from visit(root, np.eye(4), False)

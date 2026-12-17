@@ -115,7 +115,7 @@ def geometry(file, robot):
 
     wheels = {}
     result = {None: []}
-    for name, drive, index, matrix, wheel in instances(doc, wheel_groups=True):
+    for name, drive, index, matrix, group in instances(doc, moving_groups=True):
         if not robot and ("Glass 11in" in name or "187 pop rivet" in name):
             continue  # keep sight lines through the clear perimeter panels
         tri, rgb, centre = mesh(index)
@@ -126,13 +126,16 @@ def geometry(file, robot):
             if excluded_body(name, centre):
                 continue
             if drive and name == "Wheel Core":
-                wheels[wheel] = centre
+                wheels[group] = centre
         xyz = tri.reshape(-1, 3) @ transform + offset
         # Both exports are Y-up. The camera points toward -Z, red wall toward -X.
         pos = xyz[:, [2, 0, 1]] * np.array([-1, -1, 1], dtype="f4") / INCH
         if not robot:
             pos[:, :2] += 72
-        result.setdefault(wheel, []).append(np.column_stack((pos, np.repeat(rgb, 3, axis=0))))
+            if name.startswith(("am-5851:", "am-5852:")):
+                group = name.split(": ")[1]
+
+        result.setdefault(group, []).append(np.column_stack((pos, np.repeat(rgb, 3, axis=0))))
     buffers = {"body": np.concatenate(result.pop(None))}
     if robot:
         if len(wheels) != 4:
@@ -148,6 +151,17 @@ def geometry(file, robot):
             vertices[:, :3] -= point
             buffers[f"wheel{i}"] = vertices
         buffers["centres"] = np.asarray(centres)
+    else:
+        # Keep the original CAD poses for old replays. New runs reuse one
+        # centred mesh per piece type and rotate each HIVE about its axle.
+        for key in ("red", "blue"):
+            buffers[key] = np.concatenate(result.pop(key))
+        for key in ("Pollen", "Red Nectar", "Blue Nectar"):
+            copies = result.pop(key)
+            centres = [(v[:, :3].min(0) + v[:, :3].max(0)) / 2 for v in copies]
+            buffers[key + " starts"] = np.array(centres)
+            buffers[key] = copies[0]
+            buffers[key][:, :3] -= centres[0]
     return buffers
 
 

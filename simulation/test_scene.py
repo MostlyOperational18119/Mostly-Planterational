@@ -21,7 +21,7 @@ class SceneTest(unittest.TestCase):
                 {"name": "Wheel Core", "translation": [1, 0, 0], "mesh": 3},
             ],
         }
-        [(name, drive, mesh, world, wheel)] = instances(doc, wheel_groups=True)
+        [(name, drive, mesh, world, wheel)] = instances(doc, moving_groups=True)
         self.assertEqual((name, drive, mesh, wheel), ("Wheel Core", True, 3, 1))
         np.testing.assert_allclose(world[:3, 3], [1, 0, 0])
 

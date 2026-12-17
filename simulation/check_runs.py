@@ -6,6 +6,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 HERE = Path(__file__).resolve().parent
 
 
@@ -27,6 +29,17 @@ def run(name, *args, label=None, expect_contact=False):
 
 
 class ControllerTest(unittest.TestCase):
+    def test_hive_recording(self):
+        rows = run("hive", "--alliance", "blue", "--fail-on-contact", label="blue-tip")
+        with np.load(HERE / "runs/blue-tip-measured.game.npz") as recording:
+            frames = recording["frames"]
+        self.assertEqual(len(frames), len(rows))
+        self.assertTrue(np.isfinite(frames).all())
+        # The initial Nectar settle against the back wall during the first 0.1 s.
+        np.testing.assert_allclose(np.degrees(frames[:, 0]), 30, atol=0.05)
+        self.assertAlmostEqual(math.degrees(frames[0, 1]), -30, delta=0.01)
+        self.assertAlmostEqual(math.degrees(frames[-1, 1]), 30, delta=0.01)
+
     def test_out_back(self):
         rows = run("out-back")
         self.assertFalse(any(r["contact"] for r in rows))

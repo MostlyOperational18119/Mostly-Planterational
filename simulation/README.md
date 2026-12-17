@@ -32,7 +32,7 @@ closes the window and saves the run. Live mode ends after 120 seconds by default
 
 ## 3D cameras
 
-Live driving and replay start in Follow. The camera controls work in both modes.
+Live driving and ordinary replays start in Follow. The hive demo opens on the HIVEs. The camera controls work in both modes.
 The robot always drives relative to its own heading, regardless of the view.
 
 | Input | View |
@@ -40,6 +40,7 @@ The robot always drives relative to its own heading, regardless of the view.
 | 1 | Fixed overview of the field |
 | 2 | Follow the robot with the camera facing a fixed direction |
 | 3 | Chase the robot and turn with it |
+| 4 | Orbit the HIVE pivots |
 | Left drag / scroll | Orbit / zoom |
 | C | Show the recorded collision outlines through the 3D models |
 | Tab | Switch between 3D and the overhead map |
@@ -59,9 +60,48 @@ The field mesh is centred at (72, 72) inches. STEP +Y is up, -Z points along
 field +X and -X points toward the red wall. Clear wall panels are omitted
 for visibility. The CAD robot is drawn at its wheel-centre reference, even
 when the selected physics body is the measured rectangle. Wheel spin follows
-chassis motion using a no-slip estimate. Intake geometry and field game pieces
-are static. The recorded contact outlines are the authoritative physics
+chassis motion using a no-slip estimate. The intake mesh stays fixed. The HIVEs and pieces follow the recorded physics. The recorded contact outlines are the authoritative physics
 geometry. Old replays retain the collision boxes saved with their runs.
+
+## Try a HIVE tip
+
+```sh
+./simulation/run hive
+./simulation/run replay simulation/runs/hive-measured.csv
+```
+
+The demo adds three Pollen to the red HIVE at 0.3, 0.9 and 1.5 seconds.
+Use `--alliance blue` to test the other HIVE. In live mode, press **4** for
+the HIVE view, **H** to change the target, **P** to drop one Pollen or **N**
+for one matching Nectar. These keys transfer pieces from the finite sideline
+supply into the raised CELL. Wait for the tray to settle between tips. The
+fixture skips feeds during the swing or when there is no room or supply.
+It bypasses the robot so you can test the field in isolation.
+
+Each HIVE pivots independently up to 30 degrees either way. Gravity, impact
+and the position of each piece determine the torque. The practice-field loads
+used to fit the effective centre of mass are eight Pollen (0.055 lb each),
+five Nectar (0.091 lb each), or three of each including the three starting
+Nectar. The tests check each load and one fewer piece. Different impacts or
+packing can change when a tip starts.
+
+The two opposed AndyMark [970A dampers](https://andymark.com/am-1762) per HIVE
+use the [pivot holder](https://andymark.com/am-5864) geometry to estimate a
+3.54 inch lever arm. A plunger resists compression on approach to its stop.
+The assumed engagement angle of 19 degrees, damping of 290 N s/m and hinge
+inertia still need a timed field video. Compare with `--damper 0` to disable
+plunger resistance while keeping bearing drag. Tip timing is provisional.
+
+The 40 Pollen and 16 Nectar are rigid spheres. They roll, collide and spill
+from open-ended CELLs. The model simplifies the tray walls and flower posts,
+and omits the HIVE support frame from ball collisions. Chassis contact alerts
+only report field obstacles. To try collection, run
+`./simulation/run live --start 15.5 48.6`, press Right to lower the intake
+to Pollen height and hold R. Move forward before ejecting with F. Pickup
+uses a rear capture area, the commanded servo height and a four-piece limit.
+Nectar must match `--alliance` (default red). Held pieces move with the robot
+and resume free motion on ejection. Roller contact and ramp travel are
+approximated by a timed transfer.
 
 ## Repeat a drive and inspect the result
 
@@ -83,8 +123,10 @@ forward, left and counterclockwise stick inputs from -1 to 1.
 
 The map shows the collision footprint in teal, the sensed pose in gold when
 odometry errors are enabled, and contacts in red. Space pauses, left/right step
-by 0.1 s, Home restarts and clicking the timeline seeks. Runs save a CSV and
-matching JSON in the ignored simulation/runs directory. Keep both files together.
+by 0.1 s, Home restarts and clicking the timeline seeks. Runs save a CSV, matching JSON and a compressed `.game.npz` file in the ignored
+simulation/runs directory. Keep all three files together. Each game frame contains
+red and blue hinge angles in radians, the held count and XYZ centres in inches
+in game.py START order. Older two-file replays show the initial field layout.
 A repeat replaces the same named run. Use --label to keep separate trials.
 Metadata includes the projected robot outline, so keep CAD-derived runs private.
 
@@ -125,8 +167,7 @@ speeds follow the team's AutoTune measurements. Mass, yaw inertia, acceleration,
 friction, turn speed and velocity response are provisional. The current model
 applies body forces without simulating individual mecanum rollers. Odometry
 defaults to ideal. Optional delay and distance scaling affect sensor readings
-only. Servo and intake values are commands. There is no articulated mechanism,
-game-piece interaction or rendered camera feed yet.
+only. The robot has no articulated intake, flywheel simulation or camera feed yet.
 
 ## Verification
 

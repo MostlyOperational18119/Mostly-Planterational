@@ -6,6 +6,7 @@ import moderngl as gl
 import numpy as np
 
 from assets3d import FIELD, ROBOT, load
+from game import PIECES, PIVOTS, REST, START, TRAY
 
 VERTEX = """
 #version 330
@@ -85,7 +86,16 @@ def simple_field(meta):
         for j in range(6)
     ]
     for name, bounds in meta["boxes"].items():
-        height = 38 if name in ("hive", "opposite") else 20 if "flower" in name else 10
+        if name in ("hive", "opposite"):
+            tiles.append(box(72, bounds[1], 5, 6, 0, 44, [0.3, 0.32, 0.35]))
+            continue
+        if "flower" in name:
+            x, y = bounds[:2]
+            for dx in (-1.725, 1.725):
+                for dy in (-1.725, 1.725):
+                    tiles.append(box(x + dx, y + dy, 1, 1, 0, 21.2, [0.32, 0.6, 0.14]))
+            continue
+        height = 10
         tiles.append(box(*bounds, 0, height, [0.19, 0.32, 0.46]))
     return np.concatenate(tiles)
 
@@ -97,6 +107,7 @@ class Camera:
     def preset(self, mode):
         self.mode = mode
         self.yaw, self.pitch, self.distance = {
+            "hive": (2.45, 0.95, 82),
             "field": (-1.57, 1.10, 226),
             "follow": (-2.22, 0.62, 57),
             "chase": (math.pi, 0.48, 50),
@@ -111,6 +122,8 @@ class Camera:
 
     def transform(self, x, y, heading, aspect):
         target = np.array([72, 72, 6] if self.mode == "field" else [x, y, 5])
+        if self.mode == "hive":
+            target = np.array([72, 72, 44])
         a = self.yaw + (heading if self.mode == "chase" else 0)
         r = math.cos(self.pitch)
         eye = target + self.distance * np.array(
@@ -146,6 +159,29 @@ def axle(centre, angle):
     return np.array([[c, 0, s, x], [0, 1, 0, y], [-s, 0, c, z], [0, 0, 0, 1]])
 
 
+def simple_game():
+    red, blue, gold = [0.85, 0.07, 0.06], [0.04, 0.26, 0.92], [1, 0.75, 0.03]
+    meshes = {}
+    for key, color in (("red", red), ("blue", blue)):
+        meshes[key] = np.vstack(
+            [
+                box(sign * x, y, 2 * hx, 2 * hy, z - hz, 2 * hz, color)
+                for sign in (-1, 1)
+                for x, y, z, hx, hy, hz in TRAY
+            ]
+            + [box(0, 0, 20, 2, -1, 2, color)]
+        )
+    a, b = np.meshgrid(np.linspace(0, math.tau, 17), np.linspace(-math.pi / 2, math.pi / 2, 9))
+    sphere = np.stack([np.cos(a) * np.cos(b), np.sin(a) * np.cos(b), np.sin(b)], axis=-1)
+    grid = np.arange(a.size).reshape(a.shape)[:-1, :-1, None]
+    vertices = sphere.reshape(-1, 3)[(grid + [0, 1, 18, 18, 17, 0]).ravel()]
+    for kind, color in zip(PIECES, (gold, red, blue)):
+        meshes[kind] = np.column_stack(
+            [vertices * PIECES[kind][0] / 2, np.broadcast_to(color, vertices.shape)]
+        )
+    return meshes
+
+
 class Scene:
     def __init__(self, meta, size=(648, 648)):
         self.camera = Camera()
@@ -172,7 +208,20 @@ class Scene:
         self.meshes = []
         field, robot = load(FIELD), load(ROBOT)
         self.centres = None
+        if meta.get("scenario") == "hive":
+            self.camera.preset("hive")
+            if meta.get("alliance") == "blue":
+                self.camera.yaw += math.pi
+        self.cad_field = field is not None
+        parts = simple_game() if field is None else field
         field = simple_field(meta) if field is None else field["body"]
+        self.frames = meta.get("game")
+        pieces = (
+            START
+            if self.frames is not None or not self.cad_field
+            else [(kind, p) for kind in PIECES for p in parts[kind + " starts"]]
+        )
+        self.initial = np.array([p for _, p in pieces])
         # A backing surface under the puzzle tiles and the driver-station tape.
         field = np.vstack([field, box(72, 72, 410, 410, -2.5, 1.88, [0.033, 0.05, 0.075])])
         if robot is None:
@@ -188,6 +237,7 @@ class Scene:
             self.centres = robot["centres"]
             self.spins = [np.zeros(len(self.centres))]
             bodies = [field, robot["body"], *(robot[f"wheel{i}"] for i in range(4))]
+        bodies.extend([parts["red"], parts["blue"], *(parts[k] for k in PIECES)])
         for data in bodies:
             vbo = ctx.buffer(np.asarray(data, dtype="f4"))
             self.meshes.append(
@@ -196,6 +246,9 @@ class Scene:
                     ctx.vertex_array(self.main, [(vbo, "3f 3f", "position", "color")]),
                 )
             )
+        # Share a single GPU mesh among all balls of each type.
+        templates = dict(zip(PIECES, self.meshes[-len(PIECES) :]))
+        self.meshes[-len(PIECES) :] = [templates[k] for k, _ in pieces]
         self.lines = ctx.program(
             vertex_shader="""
             #version 330
@@ -247,6 +300,18 @@ class Scene:
                 self.spins.append(self.spins[-1] + wheel_step(rows[j - 1], rows[j], self.centres))
             for centre, spin in zip(self.centres, self.spins[index]):
                 bodies.append(bodies[1] @ axle(centre, spin))
+        angles, positions = REST, self.initial
+        if self.frames is not None:
+            frame = self.frames[index]
+            angles, positions = frame[:2], frame[3:].reshape(-1, 3)
+        for i, pivot in enumerate(PIVOTS):
+            if self.cad_field:
+                bodies.append(axle(pivot, angles[i] - REST[i]) @ axle(-np.asarray(pivot), 0))
+            else:
+                bodies.append(axle(pivot, angles[i]))
+        translations = np.tile(np.eye(4), (len(positions), 1, 1))
+        translations[:, :3, 3] = positions
+        bodies.extend(translations)
         self.main["eye"].value = tuple(eye)
         for i, (frame, program, view) in enumerate(
             ((self.shadow, self.cast, self.light), (self.frame, self.main, camera))
