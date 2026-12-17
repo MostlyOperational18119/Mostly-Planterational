@@ -130,7 +130,7 @@ still miss park. Use `--fail-on-contact` to flag obstacle contact, including
 intentional approaches that touch a flower.
 
 This checkout includes the planner, router, field map, rules and drive helper
-from feat/dynamic-auto at `3cffb7d`. PlannerTuning applies that branch's
+from feat/dynamic-auto at `3cffb7d`, with the flower changes below. PlannerTuning applies that branch's
 transfer powers and flower dwell only for planner runs and tests. The desktop
 harness starts PlannedRoutine with the same 28-second deadline and localization
 guard as AutoBase. The default 30-second simulation limit leaves time to stop.
@@ -149,10 +149,15 @@ estimates inventory from pickup attempts. It receives no simulator piece count.
 **Known pickup mismatch.** The back-wall sweep drives shooter-first with
 the intake raised. The current simulation collects loose Pollen at the rear
 with the intake lowered. In tests the planner credited four pieces while
-the simulator held zero. The audience routine then attempted an empty feed
-and reached the deadline against the far flower. Its requested centre at
-131 inches is beyond the simulated contact point near 129.8 inches. Verify
-the pickup geometry on the robot before treating these results as predictions.
+the simulator held zero. This can still cause an empty feed.
+
+**Flower pickup.** The old far-flower approach drove the chassis into the
+base at x = 129.8 in while trying to reach x = 131 in. Both flower pickups
+now approach square with the rear ramp lowered, stop driving during the
+dwell and pull clear before folding. The planner budgets the return to the
+staging pose, so a late second shot can lead directly to park. The 18 in
+centre-to-wall target assumes the simulated rear lip and servo travel.
+Verify reach, coasting distance and fold clearance on the robot.
 
 ## Shoot from the robot
 
