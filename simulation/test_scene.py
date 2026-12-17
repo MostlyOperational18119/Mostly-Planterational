@@ -7,6 +7,7 @@ from unittest.mock import patch
 import mujoco
 import numpy as np
 
+from assets3d import material_color
 from footprint import instances
 from intake import LIP, ROLLER
 from scene import Camera, Scene, intake_transforms, pose, wheel_step
@@ -14,6 +15,18 @@ from world import BOXES, INCH, Field, footprint
 
 
 class SceneTest(unittest.TestCase):
+    def test_onshape_swatches_are_linearized_once(self):
+        for swatch, expected in [
+            ((67, 72, 77), [0.05612849, 0.06480327, 0.07421357]),
+            ((255, 209, 0), [1, 0.63759687, 0]),
+        ]:
+            rgb = [c / 255 for c in swatch]
+            mat = {"pbrMetallicRoughness": {"baseColorFactor": rgb + [1]}}
+            np.testing.assert_allclose(
+                material_color(mat, onshape=True, field=False), expected, atol=1e-7
+            )
+            self.assertEqual(material_color(mat, onshape=False, field=True), rgb)
+
     def test_nested_gltf_transforms_and_wheel_group(self):
         doc = {
             "scenes": [{"nodes": [0]}],
@@ -89,6 +102,17 @@ class SceneTest(unittest.TestCase):
         scene.camera.preset("follow")
         scene.overlay = True
         self.assertNotEqual(pixels, scene.draw(rows, 0))
+        scene.resize((320, 240))
+        self.assertEqual(len(scene.draw(rows, 0)), 320 * 240 * 4)
+        scene.camera.preset("hive")
+        scene.overlay = False
+        clear = scene.draw(rows, 0)
+        self.assertTrue(scene.frame.depth_mask)
+        with patch.dict(scene.skins, clear=True):
+            bare = scene.draw(rows, 0)
+        self.assertNotEqual(clear, bare)
+        self.assertEqual(clear, scene.draw(rows, 0))
+        self.assertEqual(scene.ctx.error, "GL_NO_ERROR")
 
 
 class DisplayScaleTest(unittest.TestCase):

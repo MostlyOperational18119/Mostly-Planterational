@@ -45,8 +45,25 @@ def tessellate(source, target):
         raise ValueError("STEP tessellation failed")
 
 
+def material_color(material, *, onshape, field):
+    rgb = material.get("pbrMetallicRoughness", {}).get("baseColorFactor", [0.5] * 3)[:3]
+    # Our Onshape export stores the original sRGB swatches in baseColorFactor.
+    # The STEP converter already produces linear glTF colors.
+    if onshape:
+        return [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+    # Soften the STEP field's pure display primaries for alliance markings.
+    if field:
+        if rgb == [1, 0, 0]:
+            return [0.82, 0.018, 0.032]
+        if rgb == [0, 0, 1]:
+            return [0.015, 0.095, 0.76]
+    return rgb
+
+
 def geometry(file, robot):
     doc, base = glb_header(file)
+
+    onshape = robot and "ONSHAPE" in doc["asset"].get("generator", "").upper()
 
     def buffer(view):
         file.seek(base + view.get("byteOffset", 0))
@@ -78,7 +95,7 @@ def geometry(file, robot):
                 points = accessor(p["attributes"]["POSITION"])
                 faces = accessor(p["indices"])
             material = doc["materials"][p["material"]] if "material" in p else {}
-            color = material.get("pbrMetallicRoughness", {}).get("baseColorFactor", [0.5] * 3)[:3]
+            color = material_color(material, onshape=onshape, field=not robot)
             triangles.append(points[faces])
             colors.append(np.broadcast_to(color, (len(faces), 3)))
         xyz = np.concatenate(triangles).astype("f4")
@@ -133,6 +150,9 @@ def geometry(file, robot):
         pos = xyz[:, [2, 0, 1]] * np.array([-1, -1, 1], dtype="f4") / INCH
         if not robot:
             pos[:, :2] += 72
+            # The AprilTag plate shares am-5888 with the clear bottom skin.
+            if group in ("red", "blue") and "Hive Goal" in name and "Skin" in name:
+                group += " skins"
             if name.startswith(("am-5851:", "am-5852:")):
                 group = name.split(": ")[1]
 
@@ -169,6 +189,8 @@ def geometry(file, robot):
         # centred mesh per piece type and rotate each HIVE about its axle.
         for key in ("red", "blue"):
             buffers[key] = np.concatenate(result.pop(key))
+            if key + " skins" in result:
+                buffers[key + " skins"] = np.concatenate(result.pop(key + " skins"))
         for key in ("Pollen", "Red Nectar", "Blue Nectar"):
             copies = result.pop(key)
             centres = [(v[:, :3].min(0) + v[:, :3].max(0)) / 2 for v in copies]

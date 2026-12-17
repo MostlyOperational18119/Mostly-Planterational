@@ -28,23 +28,125 @@ in vec3 world, albedo, shadowCoord;
 uniform sampler2DShadow depthMap;
 uniform vec3 eye, sun;
 out vec4 frag;
+vec3 displayRGB(vec3 c) {
+    return mix(12.92*c, 1.055*pow(c, vec3(1./2.4))-.055, step(.0031308,c));
+}
+
+float visibility(float diffuse) {
+    vec3 p = shadowCoord;
+    p.z -= .00055 + .0007*(1.-diffuse);
+    float total = 0.;
+    for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++)
+        total += texture(depthMap, p + vec3(vec2(i,j)*1.35/2048., 0.));
+    return total/9.;
+}
+
 void main() {
     vec3 n = normalize(cross(dFdx(world), dFdy(world)));
     vec3 v = normalize(eye - world);
-    if (dot(n,v) < 0.) n = -n;
-    float diffuse = max(dot(n, sun), 0.);
-    float lit = 0.;
-    for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++)
-        lit += texture(depthMap, shadowCoord + vec3(vec2(i,j)/2048., -.00055))/9.;
-    float spec = pow(max(dot(normalize(v+sun), n),0.),32.);
-    vec3 ambient = mix(vec3(.18,.20,.24), vec3(.48,.55,.66), n.z*.5+.5);
-    vec3 paint = albedo;
-    if (paint.b > .9 && paint.r < .01) paint = vec3(.018,.092,.73);
-    if (paint.r > .9 && paint.b < .01) paint = vec3(.8,.022,.036);
-    vec3 rgb = paint*(ambient + vec3(.72,.68,.61)*lit*diffuse) + .16*spec*lit;
-    frag = vec4(pow(max(rgb*.91,vec3(0)), vec3(.4545)), 1.);
+    vec2 offset = abs(world.xy - 72.);
+    if (abs(world.z + .62) < .001) {
+        // Fade the studio floor into the clear color at the horizon.
+        float edge = max(offset.x, offset.y)-72.;
+        frag = vec4(mix(vec3(.20,.25,.31), vec3(.048,.077,.123),
+                        smoothstep(-12.,85.,edge)),1.);
+        return;
+    }
+    vec3 base = albedo;
+    if (abs(world.z) < .001 && n.z > .99 && max(offset.x,offset.y) < 72.) {
+        // Anti-aliased 24-inch foam tile seams and a fine, world-locked grain.
+        vec2 dist = abs(mod(world.xy+12.,24.)-12.);
+        vec2 pixel = max(fwidth(world.xy),vec2(.001));
+        vec2 seam = 1.-smoothstep(vec2(0.),pixel+.07,dist);
+        vec3 hash = fract(floor(world.xyx*9.)*.1031);
+        hash += dot(hash,hash.yzx+33.33);
+        float grain = fract((hash.x+hash.y)*hash.z);
+        base *= vec3(.76,.83,.92)*(1.-.21*max(seam.x,seam.y)
+                + .055*(grain-.5)*(1.-smoothstep(.05,.21,max(pixel.x,pixel.y))));
+    }
+    float key = max(dot(n,sun),0.);
+    float lit = visibility(key);
+    float fill = max(dot(n,normalize(vec3(-.8,-.6,.25))),0.);
+    float rim = pow(1.-max(dot(n,v),0.),3.);
+    float gloss = pow(max(dot(normalize(v+sun),n),0.),36.);
+    vec3 sky = mix(vec3(.20,.20,.22),vec3(.57,.62,.69),.5+.5*n.z);
+    vec3 rgb = base*(sky + .32*fill + vec3(.76,.71,.64)*key*lit);
+    rgb += .10*gloss*lit + vec3(.042,.055,.075)*rim*(.55+.45*n.z);
+    // Soft shoulder for white panels in direct sunlight.
+    vec3 high = max(rgb-.78,vec3(0.));
+    rgb = min(rgb,vec3(.78)) + .22*high/(high+.22);
+    frag = vec4(displayRGB(rgb),1.);
 }
 """
+
+
+# Both faces of each thin sheet contribute. Using one tint with varying
+# opacity makes overlapping reflections independent of triangle draw order.
+PLASTIC = """
+#version 330
+in vec3 world;
+uniform vec3 eye;
+out vec4 frag;
+void main() {
+    vec3 n = normalize(cross(dFdx(world), dFdy(world)));
+    vec3 v = normalize(eye-world);
+    float grazing = pow(1.-clamp(abs(dot(n,v)),0.,1.),5.);
+    vec3 r = reflect(-v,n);
+    // Broad ceiling reflection and narrow highlights from overhead lights.
+    float sky = smoothstep(-.2,.8,r.z);
+    float strip = 1.-smoothstep(.025,.085,abs(r.x+.32));
+    float sheen = .032 + sky*(.045 + .21*strip);
+    frag = vec4(.91,.96,1.,sheen + .52*grazing);
+}
+"""
+
+
+# Sample opposite sides of each pixel so slopes cancel and crevices darken.
+# Depth and offsets are in camera-space inches, independent of display scale.
+SCREEN = """
+#version 330
+out vec2 uv;
+void main() {
+    uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4(uv*2.-1., 0., 1.);
+}
+"""
+CONTACT = """
+#version 330
+uniform sampler2D imageMap, cameraDepth;
+uniform vec2 planes;
+uniform float focal;
+in vec2 uv;
+out vec4 frag;
+float distanceAt(vec2 p) {
+    return planes.x*planes.y / mix(planes.y, planes.x, texture(cameraDepth,p).r);
+}
+float elevation(vec2 p, float z, float r) {
+    float dz = z-distanceAt(p);
+    return dz*inversesqrt(dz*dz+r*r)*(1.-smoothstep(1.5,5.,abs(dz)));
+}
+void main() {
+    float z = distanceAt(uv);
+    vec2 size = vec2(textureSize(cameraDepth,0));
+    float scale = .5*size.y*focal/z;
+    float occlusion = 0.;
+    vec2 dir = vec2(1.,0.);
+    for(int i=0; i<10; i++) {
+        float r = .10 + .023*float(i*i);
+        vec2 delta = round(dir*r*scale);
+        float radius = max(length(delta)/scale,.01);
+        vec2 stepUV = delta/size;
+        float sum = elevation(uv+stepUV,z,radius)+elevation(uv-stepUV,z,radius);
+        occlusion += max(0.,sum-.04);
+        dir = mat2(.362,.932,-.932,.362)*dir;
+    }
+    frag = vec4(texture(imageMap,uv).rgb * (1.-.034*occlusion),1.);
+}
+"""
+
+
+NEAR, FAR = 1.0, 620.0
+FOCAL = 1 / math.tan(math.radians(24))
 
 
 def unit(v):
@@ -111,9 +213,9 @@ class Camera:
             "intake": (1.8, 0.44, 32),
             "shot": (1.85, 0.17, 91),
             "hive": (2.45, 0.95, 82),
-            "field": (-1.57, 1.10, 226),
-            "follow": (-2.22, 0.62, 57),
-            "chase": (math.pi, 0.48, 50),
+            "field": (-1.57, 1.10, 203),
+            "follow": (-2.26, 0.64, 44),
+            "chase": (math.pi, 0.62, 50),
         }[mode]
 
     def orbit(self, dx, dy):
@@ -124,20 +226,20 @@ class Camera:
         self.distance = np.clip(self.distance * 0.88**ticks, 22, 350)
 
     def transform(self, x, y, heading, aspect):
-        target = np.array([72, 72, 6] if self.mode == "field" else [x, y, 5])
+        target = np.array([72, 67, 6] if self.mode == "field" else [x, y, 5])
         if self.mode == "hive":
             target = np.array([72, 72, 44])
         if self.mode == "shot":
             target = np.array([x + 24 * math.cos(heading), y + 24 * math.sin(heading), 33])
         if self.mode == "intake":
-            target = np.array([x - 8 * math.cos(heading), y - 8 * math.sin(heading), 5])
+            target = np.array([x - 5 * math.cos(heading), y - 5 * math.sin(heading), 5])
         a = self.yaw + (heading if self.mode in ("chase", "shot", "intake") else 0)
         r = math.cos(self.pitch)
         eye = target + self.distance * np.array(
             [r * math.cos(a), r * math.sin(a), math.sin(self.pitch)]
         )
-        near, far = 1.0, 620.0
-        f = 1 / math.tan(math.radians(24))
+        near, far = NEAR, FAR
+        f = FOCAL
         projection = np.array(
             [
                 [f / aspect, 0, 0, 0],
@@ -170,13 +272,22 @@ def simple_game():
     red, blue, gold = [0.85, 0.07, 0.06], [0.04, 0.26, 0.92], [1, 0.75, 0.03]
     meshes = {}
     for key, color in (("red", red), ("blue", blue)):
-        meshes[key] = np.vstack(
+        meshes[key + " skins"] = np.vstack(
             [
                 box(sign * x, y, 2 * hx, 2 * hy, z - hz, 2 * hz, color)
                 for sign in (-1, 1)
                 for x, y, z, hx, hy, hz in TRAY
             ]
-            + [box(0, 0, 20, 2, -1, 2, color)]
+        )
+        # Colored ribs at the ends of each clear tray.
+        meshes[key] = np.vstack(
+            [box(0, 0, 20, 2, -1, 2, color)]
+            + [
+                box(sign * x, end, 2 * hx, 0.45, z - hz, 2 * hz, color)
+                for sign in (-1, 1)
+                for end in (-10, 10)
+                for x, _, z, hx, _, hz in TRAY[:3]
+            ]
         )
     a, b = np.meshgrid(np.linspace(0, math.tau, 17), np.linspace(-math.pi / 2, math.pi / 2, 9))
     sphere = np.stack([np.cos(a) * np.cos(b), np.sin(a) * np.cos(b), np.sin(b)], axis=-1)
@@ -227,6 +338,12 @@ class Scene:
             raise RuntimeError("No standalone OpenGL 3.3 context") from exc
         ctx.enable(gl.DEPTH_TEST)
         self.resize(size)
+        contact = ctx.program(vertex_shader=SCREEN, fragment_shader=CONTACT)
+        contact["imageMap"].value = 0
+        contact["cameraDepth"].value = 1
+        contact["planes"].value = (NEAR, FAR)
+        contact["focal"].value = FOCAL
+        self.contact = ctx.vertex_array(contact, [])
         depth = ctx.depth_texture((2048, 2048))
         depth.repeat_x = depth.repeat_y = False
         self.shadow = ctx.framebuffer(depth_attachment=depth)
@@ -234,7 +351,7 @@ class Scene:
         self.cast = ctx.program(
             vertex_shader=VERTEX, fragment_shader="#version 330\nvoid main() {}"
         )
-        sun = unit(np.array([-0.45, -0.6, 1.0]))
+        sun = unit(np.array([0.69, -0.32, 1.0]))
         target = np.array([72.0, 72.0, 8.0])
         self.light = np.diag([1 / 141, 1 / 141, -1 / 165, 1]) @ look_at(target + sun * 160, target)
         self.light[2, 3] -= 160 / 165
@@ -265,7 +382,7 @@ class Scene:
         )
         self.initial = np.array([p for _, p in pieces])
         # A backing surface under the puzzle tiles and the driver-station tape.
-        field = np.vstack([field, box(72, 72, 410, 410, -2.5, 1.88, [0.033, 0.05, 0.075])])
+        field = np.vstack([field, box(72, 72, 1800, 1800, -2.5, 1.88, [0.033, 0.05, 0.075])])
         self.mechanism = meta.get("mechanism")
         if robot is None:
             width, height = np.ptp(meta["hull"], axis=0)
@@ -293,6 +410,12 @@ class Scene:
                     ctx.vertex_array(self.main, [(vbo, "3f 3f", "position", "color")]),
                 )
             )
+        self.plastic = ctx.program(vertex_shader=VERTEX, fragment_shader=PLASTIC)
+        self.skins = {}
+        for i, key in enumerate(("red skins", "blue skins")):
+            if key in parts:
+                vbo = ctx.buffer(np.asarray(parts[key], dtype="f4"))
+                self.skins[i] = ctx.vertex_array(self.plastic, [(vbo, "3f 12x", "position")])
         # Share a single GPU mesh among all balls of each type.
         templates = dict(zip(PIECES, self.meshes[-len(PIECES) :]))
         self.meshes[-len(PIECES) :] = [templates[k] for k, _ in pieces]
@@ -317,13 +440,21 @@ class Scene:
 
     def resize(self, size):
         if hasattr(self, "frame"):
-            for target in (self.frame, self.resolve):
+            # ModernGL restores the bound framebuffer when creating a new one.
+            self.shadow.use()
+            for target in (self.frame, self.resolve, self.output):
                 for attachment in (*target.color_attachments, target.depth_attachment):
-                    attachment.release()
+                    if attachment is not None:
+                        attachment.release()
                 target.release()
         self.size = size
         self.frame = self.ctx.simple_framebuffer(size, components=4, samples=4)
-        self.resolve = self.ctx.simple_framebuffer(size, components=4)
+        depth = self.ctx.depth_texture(size)
+        depth.compare_func = ""
+        depth.filter = (gl.NEAREST, gl.NEAREST)
+        depth.repeat_x = depth.repeat_y = False
+        self.resolve = self.ctx.framebuffer(self.ctx.texture(size, 4), depth)
+        self.output = self.ctx.framebuffer(self.ctx.renderbuffer(size, 4))
 
     def line(self, points, color):
         vertices = np.asarray(points, dtype="f4")
@@ -354,6 +485,7 @@ class Scene:
         if self.frames is not None:
             frame = self.frames[index]
             angles, positions = frame[:2], frame[3:].reshape(-1, 3)
+        hive_start = len(bodies)
         for i, pivot in enumerate(PIVOTS):
             if self.cad_field:
                 bodies.append(axle(pivot, angles[i] - REST[i]) @ axle(-np.asarray(pivot), 0))
@@ -374,6 +506,16 @@ class Scene:
             for mesh, model in zip(self.meshes, bodies):
                 program["model"].write(model.T.astype("f4").tobytes())
                 mesh[i].render()
+        # Test against opaque pieces and ribs, leaving depth intact for contact shading.
+        self.plastic["camera"].write(camera.T.astype("f4").tobytes())
+        self.plastic["eye"].value = tuple(eye)
+        self.frame.depth_mask = False
+        self.ctx.enable(gl.BLEND)
+        for i, skin in self.skins.items():
+            self.plastic["model"].write(bodies[hive_start + i].T.astype("f4").tobytes())
+            skin.render()
+        self.ctx.disable(gl.BLEND)
+        self.frame.depth_mask = True
         self.lines["camera"].write(camera.T.astype("f4").tobytes())
         if "zone" in self.meta:
             x0, x1, y0, y1 = self.meta["zone"]
@@ -409,4 +551,8 @@ class Scene:
             self.line((hull @ bodies[1].T)[:, :3], (1, 0.2, 0.1) if row[-1] else (0.2, 1, 0.81))
             self.ctx.enable(gl.DEPTH_TEST)
         self.ctx.copy_framebuffer(self.resolve, self.frame)
-        return self.resolve.read(components=4)
+        self.output.use()
+        self.resolve.color_attachments[0].use(0)
+        self.resolve.depth_attachment.use(1)
+        self.contact.render(vertices=3)
+        return self.output.read(components=4)

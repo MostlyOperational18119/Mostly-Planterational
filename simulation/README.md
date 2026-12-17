@@ -59,9 +59,16 @@ Allow about a minute for a cold build. The ignored `*.render.npz` caches are
 rebuilt when the source or importer changes. Missing models fall back to
 simple shapes. No network service or Onshape account is needed to render.
 
+The ModernGL renderer uses custom GLSL shaders, 4× multisampling, a directional
+shadow map and screen-space contact shading. It decodes the Onshape robot's
+sRGB swatches before lighting and converts back to sRGB for display. Only the
+STEP field's pure red and blue alliance colors receive a separate tint.
+
 The field mesh is centred at (72, 72) inches. STEP +Y is up, -Z points along
 field +X and -X points toward the red wall. Clear wall panels are omitted
-for visibility. The CAD robot is drawn at its wheel-centre reference, even
+for visibility. HIVE skins use a separate transparent pass with angle-dependent
+highlights. The ribs and AprilTag plates stay opaque, and only solid parts
+cast shadows. The CAD robot is drawn at its wheel-centre reference, even
 when the selected physics body is the measured rectangle. Wheel spin follows
 chassis motion using a no-slip estimate. The intake, roller, ramp, HIVEs and pieces
 follow the recorded physics. Older replays without mechanism angles retain
