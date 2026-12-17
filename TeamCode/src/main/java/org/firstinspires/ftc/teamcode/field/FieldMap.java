@@ -180,23 +180,25 @@ public final class FieldMap {
         }
     }
 
-    // The back-wall line: the pollen along the back wall toward the alliance wall, collected
-    // facing the alliance wall. Keep the centre 10 in out for 2.875 in of side clearance.
-    public static double LINE_FROM_BACK_WALL_IN = 10;
-    public static double LINE_START_FROM_ALLIANCE_WALL_IN = 60;
-    public static double LINE_END_FROM_BACK_WALL_IN = 10;
-    public static double LINE_END_FROM_ALLIANCE_WALL_IN = 13;
-    public static double LINE_SPEED_IN_PER_S = 20;
+    // Join the lane beyond the audience CELL spill, then reverse with the roller down.
+    // Pollen centres are x = 2.71. At x = 7.95 the 9.1 in roller reaches the balls
+    // and the measured chassis has 0.825 in of side clearance. Verify on the field.
+    public static double LINE_FROM_BACK_WALL_IN = 7.95;
+    public static double LINE_START_FROM_ALLIANCE_WALL_IN = 32;
+    public static double LINE_END_FROM_BACK_WALL_IN = 7.95;
+    // Allow for coasting and the crossbar swinging outward as the roller lifts.
+    public static double LINE_END_FROM_ALLIANCE_WALL_IN = 12.3;
+    public static double LINE_SPEED_IN_PER_S = 13;
     public static int LINE_EXPECTED = 4;
 
     // Approach square, rear ramp first. The deployed lip reaches about 10.6 in behind
-    // centre. Stop about 3.5 in short of the stack (18 in off the wall), before
-    // the lip hits the rigid base. Provisional CAD distances, tune on the field.
+    // centre. Aim 18.35 in off the wall so even a stop 0.25 in early puts the lip
+    // within 4.15 in of the stack. Provisional CAD distances, tune on the field.
     public static double FLOWER_FROM_BACK_WALL_IN = 121;
     public static double FLOWER_FROM_ALLIANCE_WALL_IN = 48.6;
-    public static double FLOWER_PICKUP_BACK_WALL_IN = 126;
+    public static double FLOWER_PICKUP_BACK_WALL_IN = 125.65;
     public static double FLOWER_PICKUP_ALLIANCE_WALL_IN = 48.6;
-    public static double FLOWER_SPEED_IN_PER_S = 10;
+    public static double FLOWER_SPEED_IN_PER_S = 6;
     /**
      * How many pollen a flower holds: 4, every flower (the team's count). It was a guess of 3,
      * and that made the far flower look cheaper than the 4 along the back wall — a 3-pollen feed
@@ -212,16 +214,17 @@ public final class FieldMap {
                 0, 6.47);
     }
 
-    public static double NEAR_FLOWER_PICKUP_ALLIANCE_WALL_IN = 18;
+    // Leave room for coasting before the deployed ramp reaches the base.
+    public static double NEAR_FLOWER_PICKUP_ALLIANCE_WALL_IN = 18.35;
     public static double NEAR_FLOWER_FROM_ALLIANCE_WALL_IN = 25;
-    public static double NEAR_FLOWER_SPEED_IN_PER_S = 10;
+    public static double NEAR_FLOWER_SPEED_IN_PER_S = 6;
 
     public static List<Pickup> pickups() {
         double h = Math.PI / 2;    // facing the alliance wall
         return Arrays.asList(
                 new Pickup("back-wall line",
-                        at(LINE_FROM_BACK_WALL_IN, LINE_START_FROM_ALLIANCE_WALL_IN, h),
-                        at(LINE_END_FROM_BACK_WALL_IN, LINE_END_FROM_ALLIANCE_WALL_IN, h),
+                        at(LINE_FROM_BACK_WALL_IN, LINE_START_FROM_ALLIANCE_WALL_IN, -h),
+                        at(LINE_END_FROM_BACK_WALL_IN, LINE_END_FROM_ALLIANCE_WALL_IN, -h),
                         LINE_SPEED_IN_PER_S, LINE_EXPECTED, false),
                 new Pickup("near flower",
                         at(NEAR_FLOWER_BACK_WALL_IN, NEAR_FLOWER_FROM_ALLIANCE_WALL_IN, -h),

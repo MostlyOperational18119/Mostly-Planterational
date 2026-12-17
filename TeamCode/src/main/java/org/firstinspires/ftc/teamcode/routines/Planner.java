@@ -52,6 +52,8 @@ public final class Planner {
 
     /** What the planner knows when it decides. */
     public static final class Situation {
+        /** Initial odometry pose, retained when the robot crosses the field. */
+        public Pose start;
         public Pose pose;
         public double elapsedMs, deadlineMs;
         /** Pieces held: an estimate, since nothing on the robot counts them. */
@@ -124,6 +126,9 @@ public final class Planner {
         double cheapestPickupMs = Double.POSITIVE_INFINITY;
         for (FieldMap.Pickup p : s.pickups) {
             if (s.held + p.expected > GameRules.MAX_POSSESSION) continue;   // possession limit
+            // A half-percent scale error across the field consumes most of the
+            // back-wall lane's side clearance. Use a flower from the scoring end.
+            if (!p.flower && s.start != null && s.start.x() > FieldMap.FIELD_IN / 2) continue;
             Router.Route there = Router.route(s.pose, p.from);
             Pose exit = p.flower ? p.from : p.to;
             double step = driveMs(there) + collectMs(p);

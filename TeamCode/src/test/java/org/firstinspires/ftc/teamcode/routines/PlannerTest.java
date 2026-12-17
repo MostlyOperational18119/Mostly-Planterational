@@ -12,7 +12,8 @@ public class PlannerTest {
 
     private static Planner.Situation at(FieldMap.Start start) {
         Planner.Situation s = new Planner.Situation();
-        s.pose = start.pose();
+        s.start = start.pose();
+        s.pose = s.start;
         s.deadlineMs = 28_000;
         return s;
     }
@@ -85,6 +86,17 @@ public class PlannerTest {
                 assertEquals("at " + t + " ms", "back-wall line", p.pickup.name);
             }
         }
+    }
+
+    @Test
+    public void scoringStartAvoidsTheTightLaneEvenAfterReachingTheAudienceSpot() {
+        Planner.Situation s = afterThePreload(12_600);
+        assertEquals("back-wall line", Planner.decide(s).pickup.name);
+        s.start = FieldMap.Start.SCORING.pose();
+        assertEquals("near flower", Planner.decide(s).pickup.name);
+
+        s.pickups.removeIf(p -> p.flower);
+        assertEquals(Planner.Kind.PARK, Planner.decide(s).kind);
     }
 
     @Test

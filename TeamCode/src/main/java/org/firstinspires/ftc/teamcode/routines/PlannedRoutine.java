@@ -54,10 +54,10 @@ public final class PlannedRoutine {
     public static double DRIVE_SLACK_MS = 1000;
 
     /** Stop the back-wall sweep on first entry, without settling against the corner. */
-    public static double LINE_STOP_TOLERANCE_IN = 1.5;
+    public static double LINE_STOP_TOLERANCE_IN = 0.65;
 
     /** Release the drive before the deployed lip reaches the flower base. */
-    public static double FLOWER_STOP_TOLERANCE_IN = 0.65;
+    public static double FLOWER_STOP_TOLERANCE_IN = 0.25;
 
     /** Where along a drive the robot may start turning (fraction of its length): not at a wall. */
     public static double TURN_FROM = 0.15;
@@ -81,6 +81,7 @@ public final class PlannedRoutine {
     /** Set by the shot's decision, read when the shot step ends. */
     private Boolean shot;
     private boolean missedPickup;
+    private boolean retreatBlocked;
     private String pickupResult = "";
 
     private PlannedRoutine(Robot r, Alliance alliance, double deadlineMs,
@@ -105,6 +106,7 @@ public final class PlannedRoutine {
         return Command.build()
                 .setStart(() -> {
                     p.startNanos = System.nanoTime();
+                    p.situation.start = r.drive.pose();
                     p.next(onPlan);
                 })
                 .setExecute(() -> p.execute(onPlan))
@@ -123,6 +125,12 @@ public final class PlannedRoutine {
             return;
         }
         step.end(EndCondition.NATURALLY);
+        if (retreatBlocked) {
+            // A turn toward park could drag the lowered ramp through the flower.
+            onPlan.accept(pickupResult.trim());
+            finished = true;
+            return;
+        }
         learn();
         if (plan.kind == Planner.Kind.PARK || ++steps >= MAX_STEPS) {
             finished = true;
@@ -149,7 +157,7 @@ public final class PlannedRoutine {
                 break;
             case COLLECT:
                 if (missedPickup) {
-                    situation.pickups.clear(); // park without crediting an unattempted pickup
+                    situation.pickups.clear(); // park without crediting a missed pickup
                     break;
                 }
                 situation.held = Math.min(GameRules.MAX_POSSESSION,
@@ -199,8 +207,7 @@ public final class PlannedRoutine {
             case COLLECT:
                 FieldMap.Pickup pickup = p.pickup;
                 Command collect = collect(r, pickup, result -> pickupResult = "\n" + result,
-                        () -> missedPickup = true);
-                if (!pickup.flower) return Groups.sequential(drive, collect);
+                        () -> missedPickup = true, () -> retreatBlocked = true);
                 return Groups.sequential(drive, Commands.conditional(
                         () -> aligned(r.drive.pose(), pickup.from), collect,
                         Commands.instant(() -> {
@@ -217,7 +224,7 @@ public final class PlannedRoutine {
         return Groups.sequential(
                 Timeouts.limit(lineApproach(r, from, pickup.from), timeoutMs),
                 Commands.conditional(() -> aligned(r.drive.pose(), pickup.from),
-                        collect(r, pickup, report),
+                        collect(r, pickup, report, onMiss, () -> {}),
                         Commands.instant(() -> {
                             onMiss.run();
                             report.accept("Back-wall line: alignment missed, skipping pickup");
@@ -239,11 +246,11 @@ public final class PlannedRoutine {
 
     /** Run the pickup leg and keep the intake running through the dwell. */
     static Command collect(Robot r, FieldMap.Pickup pickup, Consumer<String> report) {
-        return collect(r, pickup, report, () -> {});
+        return collect(r, pickup, report, () -> {}, () -> {});
     }
 
     private static Command collect(Robot r, FieldMap.Pickup pickup, Consumer<String> report,
-                                   Runnable onMiss) {
+                                   Runnable onMiss, Runnable onBlocked) {
         Path along = Paths.line(pickup.from, pickup.to).constant(pickup.from)
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(pickup.speedInPerS));
         double tolerance = pickup.flower ? FLOWER_STOP_TOLERANCE_IN : LINE_STOP_TOLERANCE_IN;
@@ -251,7 +258,7 @@ public final class PlannedRoutine {
             double error = r.drive.pose().distance(pickup.to);
             String reason = end != EndCondition.NATURALLY ? "timeout"
                     : error <= tolerance ? "in range" : "follower ended";
-            if (pickup.flower && error > tolerance) onMiss.run();
+            if (error > tolerance) onMiss.run();
             report.accept(String.format("%s: %s, %.1f in left", pickup.name, reason, error));
         });
         // Bound each flower leg separately. Never spend the dwell and retreat budget pushing in.
@@ -261,14 +268,19 @@ public final class PlannedRoutine {
         Command intake = Groups.deadline(
                 Groups.sequential(Timeouts.limit(sweep, timeout), Commands.waitMs(Planner.dwellMs(pickup))),
                 r.intake.collect());
-        if (!pickup.flower) return intake;
+        if (!pickup.flower) return Groups.sequential(r.intake.rampUp(), r.intake.setForPollen(),
+                intake, r.intake.setWall());
 
         // The lip swings farther out as it folds. Pull straight clear before lifting or turning.
         Path out = Paths.line(pickup.to, pickup.from).constant(pickup.from)
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(pickup.speedInPerS));
         return Groups.sequential(r.intake.setFlower(), Commands.waitMs(Planner.FLOWER_DEPLOY_MS),
                 intake, Timeouts.limit(r.drive.followUntilNear(out, pickup.from, 1, end -> {}), timeout),
-                r.intake.setWall());
+                Commands.conditional(() -> aligned(r.drive.pose(), pickup.from),
+                        r.intake.setWall(), Commands.instant(() -> {
+                            report.accept(pickup.name + ": retreat blocked, stopping with ramp down");
+                            onBlocked.run();
+                        })));
     }
 
     /**

@@ -104,7 +104,10 @@ public class PlannedRoutineTest {
             Pose p = sim.pose();
             double lipX = p.x() - 10.6 * Math.cos(p.heading());
             double lipY = p.y() - 10.6 * Math.sin(p.heading());
-            assertEquals(136.6, Math.max(lipX, lipY), 1);
+            // Check reach even on a drivetrain that stops without coasting.
+            double reach = Math.max(lipX, lipY);
+            assertTrue("short of stack at " + p, 140.04 - reach < 4.15);
+            assertTrue("lip reaches rigid base at " + p, reach + 0.73 < 137.53);
             assertEquals(48.6, lipX > lipY ? 144 - lipY : lipX, 1);
             assertTrue(sim.cycleUntil(() -> !pickup.isScheduled(), 3500));
             sim.cycles(3);
@@ -114,10 +117,36 @@ public class PlannedRoutineTest {
     }
 
     @Test
+    public void blockedFlowerRetreatStopsWithoutFoldingIntoTheBase() {
+        FieldMap.Pickup flower = FieldMap.pickups().get(1);
+        SimRobot sim = new SimRobot(flower.from);
+        List<String> reports = new ArrayList<>();
+        Command pickup = PlannedRoutine.collect(sim.robot, flower, reports::add);
+        pickup.schedule();
+        assertTrue(sim.cycleUntil(() -> !reports.isEmpty(), 3000));
+        assertTrue(reports.get(0).contains("in range"));
+
+        // The drivetrain stalls at the stack even though the follower requests a retreat.
+        sim.localizer.setPose(flower.to);
+        assertTrue(sim.cycleUntil(() -> {
+            if (!pickup.isScheduled()) return true;
+            sim.drivetrain.stop();
+            return false;
+        }, 4000));
+        sim.cycles(3);
+        assertFalse(sim.drivetrain.isCommandingMotion());
+        assertEquals(0, sim.intakeMotor.power(), 0);
+        assertEquals(Intake.RAMP_DOWN, sim.rampServo.position(), 0);
+        assertTrue(reports.toString(), reports.get(reports.size() - 1).contains("retreat blocked"));
+    }
+
+    @Test
     public void backWallSweepStopsInsideToleranceAndStaysStoppedDuringIntakeDwell() {
         FieldMap.Pickup line = FieldMap.pickups().get(0);
         assertEquals(line.from.x(), line.to.x(), 1e-6);
-        assertTrue(FieldMap.footprint(line.to).xMin >= 2.5);
+        assertTrue(FieldMap.footprint(line.to).xMin >= 0.75);
+        assertTrue("rear intake leads the sweep", Math.sin(line.from.heading()) < -0.99);
+        assertTrue(line.to.y() > line.from.y());
         SimRobot sim = new SimRobot(line.from);
         List<String> reports = new ArrayList<>();
         Command collect = PlannedRoutine.collect(sim.robot, line, reports::add);
@@ -129,11 +158,15 @@ public class PlannedRoutineTest {
         assertFalse(sim.drivetrain.isCommandingMotion());
         assertTrue(collect.isScheduled());
         assertTrue(sim.intakeMotor.power() != 0);
+        assertEquals(Intake.INTAKE_POLLEN, sim.intakeServo.position(), 0);
+        assertEquals(Intake.RAMP_UP, sim.rampServo.position(), 0);
         sim.follower.setPose(new Pose(line.to.x(), line.to.y() - 3, line.to.heading()));
         sim.cycles(10);
         assertFalse(sim.drivetrain.isCommandingMotion());
         assertTrue(sim.cycleUntil(() -> !collect.isScheduled(), 1500));
+        sim.cycles(2);
         assertEquals(0, sim.intakeMotor.power(), 0);
+        assertEquals(Intake.INTAKE_UP, sim.intakeServo.position(), 0);
     }
 
     @Test
