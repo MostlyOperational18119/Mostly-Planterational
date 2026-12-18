@@ -17,7 +17,6 @@ import org.firstinspires.ftc.teamcode.field.Cell;
 import org.firstinspires.ftc.teamcode.field.FieldMap;
 import org.firstinspires.ftc.teamcode.field.GameRules;
 import org.firstinspires.ftc.teamcode.field.Router;
-import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 import org.firstinspires.ftc.teamcode.util.Timeouts;
 
 import java.util.ArrayList;
@@ -94,8 +93,14 @@ public final class PlannedRoutine {
     /** Stop the back-wall sweep on first entry, without settling against the corner. */
     public static double LINE_STOP_TOLERANCE_IN = 0.65;
 
-    /** Release the drive before the deployed lip reaches the flower base. */
-    public static double FLOWER_STOP_TOLERANCE_IN = 0.25;
+    /** Direct power for starting and backing away, easing off near the flower base. */
+    public static double FLOWER_DRIVE_POWER = 0.18;
+    public static double FLOWER_CREEP_POWER = 0.14;
+
+    /** Allow for braking travel before checking the final reach of the deployed lip. */
+    public static double FLOWER_BRAKE_IN = 0.68;
+    public static double FLOWER_BRAKE_MS = 200;
+    public static double FLOWER_STOP_TOLERANCE_IN = 0.30;
 
     /** Where along a drive the robot may start turning (fraction of its length): not at a wall. */
     public static double TURN_FROM = 0.15;
@@ -447,43 +452,47 @@ public final class PlannedRoutine {
 
     private static Command collect(Robot r, FieldMap.Pickup pickup, Consumer<String> report,
                                    Runnable onMiss, Runnable onBlocked) {
-        return collect(r, pickup, Commands.instant(() -> {}), report, onMiss, onBlocked);
-    }
+        if (!pickup.flower) return lineSweep(r, pickup, report, onMiss);
 
-    /** {@code leadIn} runs with the intake already on, before the sweep. */
-    private static Command collect(Robot r, FieldMap.Pickup pickup, Command leadIn,
-                                   Consumer<String> report, Runnable onMiss, Runnable onBlocked) {
-        Path along = Paths.line(pickup.from, pickup.to).constant(pickup.from)
-                .with(Constants.foresightConfig.maxVelocityConstraint.at(pickup.speedInPerS));
-        double tolerance = pickup.flower ? FLOWER_STOP_TOLERANCE_IN : LINE_STOP_TOLERANCE_IN;
-        Command sweep = r.drive.followUntilNear(along, pickup.to, tolerance, end -> {
-            double error = r.drive.pose().distance(pickup.to);
-            String reason = end != EndCondition.NATURALLY ? "timeout"
-                    : error <= tolerance ? "in range" : "follower ended";
-            // The line counts once most of it was swept: nothing counts the pieces, and a
-            // sweep stopped by the corner short of the end has still taken them.
-            boolean missed = pickup.flower ? error > tolerance
-                    : error > 0.5 * pickup.from.distance(pickup.to);
+        // A 6 in/s Foresight cap asked for ~0.09 power, too little to break away.
+        // Stop on progress along the approach axis. A lateral staging error must
+        // never make us keep driving through the endpoint to chase a distance.
+        Pose from = pickup.from;
+        double length = from.distance(pickup.to);
+        double ax = (pickup.to.x() - from.x()) / length;
+        double ay = (pickup.to.y() - from.y()) / length;
+        java.util.function.DoubleSupplier progress = () -> {
+            Pose p = r.drive.pose();
+            return (p.x() - from.x()) * ax + (p.y() - from.y()) * ay;
+        };
+        java.util.function.DoubleSupplier left = () -> length - progress.getAsDouble();
+        double timeout = length / pickup.speedInPerS * 1000 + Planner.DRIVE_OVERHEAD_MS;
+        // At ~6 in/s the ramp travels another ~0.4 in under BRAKE. Let it
+        // settle, then finish at low power only if it stopped short of reach.
+        Command approach = Timeouts.limit(Groups.sequential(
+                Groups.race(Commands.waitUntil(() -> left.getAsDouble() <= FLOWER_BRAKE_IN),
+                        openLoop(r, () -> left.getAsDouble() > 2 ? FLOWER_DRIVE_POWER : FLOWER_CREEP_POWER,
+                                () -> 0, ax, ay, from.heading())),
+                Commands.waitMs(FLOWER_BRAKE_MS),
+                Groups.race(Commands.waitUntil(() -> left.getAsDouble() <= FLOWER_STOP_TOLERANCE_IN),
+                        openLoop(r, () -> FLOWER_CREEP_POWER, () -> 0, ax, ay, from.heading()))),
+                timeout + FLOWER_BRAKE_MS);
+        Command reportEnd = Commands.instant(() -> {
+            double remaining = left.getAsDouble();
+            boolean missed = remaining > FLOWER_STOP_TOLERANCE_IN;
             if (missed) onMiss.run();
-            report.accept(String.format("%s: %s, %.1f in left", pickup.name, reason, error));
+            report.accept(String.format("%s: %s, %.1f in left", pickup.name,
+                    missed ? "timeout" : "in range", remaining));
         });
-        // Bound each flower leg separately. Never spend the dwell and retreat budget pushing in.
-        double timeout = pickup.flower
-                ? pickup.from.distance(pickup.to) / pickup.speedInPerS * 1000 + Planner.DRIVE_OVERHEAD_MS
-                : Planner.collectMs(pickup) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS;
-        Command intake = Groups.deadline(
-                Groups.sequential(leadIn, Timeouts.limit(sweep, timeout),
-                        Commands.waitMs(Planner.dwellMs(pickup))),
-                r.intake.collect());
-        if (!pickup.flower) return Groups.sequential(r.intake.rampUp(), r.intake.setForPollen(),
-                intake, r.intake.setWall());
-
         // The lip swings farther out as it folds. Pull straight clear before lifting or turning.
-        Path out = Paths.line(pickup.to, pickup.from).constant(pickup.from)
-                .with(Constants.foresightConfig.maxVelocityConstraint.at(pickup.speedInPerS));
+        Command retreat = Groups.race(
+                Commands.waitUntil(() -> progress.getAsDouble() <= 0.8),
+                Timeouts.command(timeout),
+                openLoop(r, () -> -FLOWER_DRIVE_POWER, () -> 0, ax, ay, from.heading()));
         return Groups.sequential(r.intake.setFlower(), Commands.waitMs(Planner.FLOWER_DEPLOY_MS),
-                intake, Timeouts.limit(r.drive.followUntilNear(out, pickup.from, 1, end -> {}), timeout),
-                Commands.conditional(() -> aligned(r.drive.pose(), pickup.from),
+                Groups.deadline(Groups.sequential(approach, reportEnd,
+                        Commands.waitMs(Planner.dwellMs(pickup))), r.intake.collect()),
+                retreat, Commands.conditional(() -> aligned(r.drive.pose(), from),
                         r.intake.setWall(), Commands.instant(() -> {
                             report.accept(pickup.name + ": retreat blocked, stopping with ramp down");
                             onBlocked.run();

@@ -191,6 +191,7 @@ public class PlannedRoutineTest {
         for (FieldMap.Pickup flower : FieldMap.pickups()) {
             if (!flower.flower) continue;
             SimRobot sim = new SimRobot(flower.from);
+            sim.drivetrain.staticForward = 0.1;
             List<String> reports = new ArrayList<>();
             Command pickup = PlannedRoutine.collect(sim.robot, flower, reports::add);
             pickup.schedule();
@@ -213,6 +214,39 @@ public class PlannedRoutineTest {
             assertEquals(0, sim.pose().distance(flower.from), 1.5);
             assertEquals(Intake.RAMP_UP, sim.rampServo.position(), 0);
         }
+    }
+
+    @Test
+    public void flowerStopsAtTheApproachPlaneEvenWithLateralError() {
+        FieldMap.Pickup flower = FieldMap.pickups().get(1);
+        SimRobot sim = new SimRobot(new Pose(flower.from.x() + 1, flower.from.y(),
+                flower.from.heading()));
+        List<String> reports = new ArrayList<>();
+        Command pickup = PlannedRoutine.collect(sim.robot, flower, reports::add);
+        pickup.schedule();
+        assertTrue(sim.cycleUntil(() -> !reports.isEmpty(), 3000));
+        sim.cycles(3);
+        assertTrue(reports.toString(), reports.get(0).contains("in range"));
+        assertFalse(sim.drivetrain.isCommandingMotion());
+        assertEquals(flower.to.y(), sim.pose().y(), 0.31);
+        pickup.cancel();
+    }
+
+    @Test
+    public void stalledFlowerApproachTimesOutAndReleasesTheDrive() {
+        FieldMap.Pickup flower = FieldMap.pickups().get(2);
+        SimRobot sim = new SimRobot(flower.from);
+        sim.drivetrain.staticForward = 0.5;  // Both flower powers are below breakaway.
+        List<String> reports = new ArrayList<>();
+        Command pickup = PlannedRoutine.collect(sim.robot, flower, reports::add);
+        pickup.schedule();
+        assertTrue(sim.cycleUntil(() -> !reports.isEmpty(), 3000));
+        sim.cycles(3);
+        assertTrue(reports.toString(), reports.get(0).contains("timeout"));
+        assertFalse(sim.drivetrain.isCommandingMotion());
+        assertTrue(sim.cycleUntil(() -> !pickup.isScheduled(), 2000));
+        sim.cycles(3);
+        assertEquals(Intake.RAMP_UP, sim.rampServo.position(), 0);
     }
 
     @Test
@@ -287,7 +321,7 @@ public class PlannedRoutineTest {
         }
         collect.schedule();
         assertTrue(sim.cycleUntil(() -> !reports.isEmpty(), 1500));
-        assertTrue(reports.toString(), reports.get(0).contains("timeout"));
+        assertTrue(reports.toString(), reports.get(0).contains("stopped short"));
         sim.cycles(3);
         assertFalse(sim.drivetrain.isCommandingMotion());
         assertTrue(sim.cycleUntil(() -> !collect.isScheduled(), 1500));
