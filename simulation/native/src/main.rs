@@ -65,6 +65,29 @@ struct Args {
     /// Actual minus configured pod positions in inches (forward, left).
     #[arg(long, num_args = 2, allow_negative_numbers = true, default_values=["0","0"])]
     pod_error: Vec<f64>,
+    /// Auto placement offset from the expected pose, alliance X/Y inches and CCW degrees.
+    #[arg(long,num_args=3,allow_negative_numbers=true,default_values=["0","0","0"])]
+    start_error: Vec<f64>,
+    /// Estimate odometry velocity over this many ms (0 uses instantaneous velocity).
+    #[arg(long, default_value_t = 0)]
+    velocity_ms: u64,
+    /// Starting power at 12 V, in forward, left and yaw order.
+    #[arg(long, num_args = 3)]
+    breakaway: Vec<f64>,
+    /// Relative motor strengths FL FR BL BR after the hub write cache.
+    #[arg(long,num_args=4,default_values=["1","1","1","1"])]
+    wheel_scale: Vec<f64>,
+    /// Voltage drop at equivalent four-drive-motor stall (disabled by default).
+    #[arg(long, default_value_t = 0.)]
+    sag: f64,
+    /// Camera sample interval and pipeline delay, independent of odometry.
+    #[arg(long, default_value_t = 10)]
+    camera_ms: u64,
+    #[arg(long, default_value_t = 0)]
+    vision_delay_ms: u64,
+    /// Battery voltage before load.
+    #[arg(long, default_value_t = 12.)]
+    volts: f64,
 }
 #[derive(Default, Clone, Copy)]
 struct Controls {
@@ -145,8 +168,49 @@ fn main() -> Result<()> {
     ensure!(
         (1..=50).contains(&a.loop_ms)
             && a.drive_delay_ms <= 1000
+            && a.velocity_ms <= 1000
+            && a.pod_error.len() == 2
             && a.pod_error.iter().all(|v| v.abs() <= 16.),
         "invalid timing or pod error"
+    );
+    let [dx, dy, degrees]: [f64; 3] = a
+        .start_error
+        .as_slice()
+        .try_into()
+        .context("expected X Y degrees")?;
+    ensure!(
+        (auto || a.start_error == [0.; 3])
+            && dx.abs() <= 12.
+            && dy.abs() <= 12.
+            && degrees.abs() <= 45.,
+        "invalid placement error (auto only)"
+    );
+    let mut drive = physics::Drive {
+        volts: a.volts,
+        ..Default::default()
+    };
+    if !a.breakaway.is_empty() {
+        drive.breakaway = a
+            .breakaway
+            .as_slice()
+            .try_into()
+            .context("expected three breakaway powers")?;
+    }
+    ensure!(
+        (7.0..=15.).contains(&drive.volts) && drive.breakaway.iter().all(|v| (0.0..1.).contains(v)),
+        "invalid volts or breakaway power"
+    );
+    ensure!(
+        a.wheel_scale.len() == 4
+            && a.wheel_scale.iter().all(|v| (0.0..=1.5).contains(v))
+            && (0.0..=4.).contains(&a.sag),
+        "invalid wheel scale or sag"
+    );
+    ensure!(
+        (1..=1000).contains(&a.camera_ms)
+            && a.vision_delay_ms <= 1000
+            && (auto || (a.camera_ms == 10 && a.vision_delay_ms == 0)),
+        "invalid camera timing (auto only)"
     );
     let on_field = |v: &f64| (0.0..=144.).contains(v);
     ensure!(
@@ -193,12 +257,21 @@ fn main() -> Result<()> {
         "body": a.body, "boxes": physics::boxes(), "via": via,
         // The model's intake is CAD -X. The controller drives toward +X.
         "cad_yaw": std::f64::consts::PI, "hull": hull,
+        "wheel_scale": a.wheel_scale, "sag": a.sag, "camera_ms": a.camera_ms, "vision_delay_ms": a.vision_delay_ms,
+        "start_error": a.start_error, "velocity_ms": a.velocity_ms,
+        "breakaway": drive.breakaway, "volts": drive.volts,
         "delay_ms": a.delay_ms, "odom_scale": a.odom_scale,
         "loop_ms": a.loop_ms, "drive_delay_ms": a.drive_delay_ms, "pod_error": a.pod_error
     });
     println!("{scenario}");
     let (start, angle) = if auto {
-        println!("{} {}", a.alliance.to_uppercase(), placement.to_uppercase());
+        println!(
+            "{} {} {} {}",
+            a.alliance.to_uppercase(),
+            placement.to_uppercase(),
+            a.camera_ms,
+            a.vision_delay_ms
+        );
         let setup = numbers(&input()?)?;
         ensure!(setup.len() == 8, "invalid planner setup");
         meta["zone"] = json!(setup[4..]);
@@ -242,6 +315,11 @@ fn main() -> Result<()> {
                 .to_radians(),
         )
     };
+    let expected = start;
+    let sign = if blue { -1. } else { 1. };
+    let start = [start[0] + sign * dx, start[1] + sign * dy];
+    let yaw_error = degrees.to_radians();
+    let angle = angle + yaw_error;
     if name == "route" {
         println!("{}", via.len());
         for [x, y, h] in &via {
@@ -259,6 +337,7 @@ fn main() -> Result<()> {
     };
     let run = move || -> Result<()> {
         let mut field = physics::Field::new(&hull, start, angle, blue, preload, a.damper)?;
+        field.drive = drive;
         let mut rec = Recording {
             meta,
             frames: vec![],
@@ -266,8 +345,9 @@ fn main() -> Result<()> {
         let mut output = [0.; 11];
         output[9] = 0.76;
         let mut samples = VecDeque::from([(0., field.state())]);
+        let mut velocity = VecDeque::from([(0., field.state())]);
         let mut motors = VecDeque::new();
-        let mut applied = [0.; 3];
+        let mut applied = ([0.; 4], true);
         let mut epoch = Instant::now();
         let mut t = 0.;
         let mut finish = None;
@@ -293,7 +373,11 @@ fn main() -> Result<()> {
                     applied = motors.pop_front().unwrap().1;
                 }
                 let mut actuators = output;
-                actuators[..3].copy_from_slice(&applied);
+                let wheels = std::array::from_fn(|i| applied.0[i] * a.wheel_scale[i]);
+                actuators[..3].copy_from_slice(&physics::chassis(wheels));
+                let load = physics::load(applied.0, field.local_velocity(), field.rpm(), &output);
+                field.drive.volts = (a.volts - a.sag * load).max(6.);
+                field.drive.brake = applied.1;
                 contacts.extend(field.step(&actuators));
                 t += physics::STEP;
                 samples.push_back((t, field.state()));
@@ -301,12 +385,23 @@ fn main() -> Result<()> {
             let state = samples.back().unwrap().1;
             while samples.len() > 1 && samples[1].0 <= t - a.delay_ms / 1000. + 1e-9 {
                 samples.pop_front();
+                if a.velocity_ms > 0 {
+                    velocity.push_back(samples[0]);
+                }
             }
-            let [x, y, h, vx, vy, w] =
-                pod_reading(samples[0].1, angle, a.pod_error[0], a.pod_error[1]);
-            let scale = a.odom_scale;
-            let ox = (x - start[0]) * scale;
-            let oy = (y - start[1]) * scale;
+            let reading = |state| pod_reading(state, angle, a.pod_error[0], a.pod_error[1]);
+            let mut sensor = reading(samples[0].1);
+            if a.velocity_ms > 0 {
+                let (time, old) = window_start(&mut velocity, a.velocity_ms);
+                let dt = samples[0].0 - time;
+                if dt > 0. {
+                    let prev = reading(old);
+                    for i in 0..3 {
+                        sensor[i + 3] = (sensor[i] - prev[i]) / dt;
+                    }
+                }
+            }
+            let [ox, oy, h, vx, vy, w] = relative_pose(sensor, start, yaw_error, a.odom_scale);
             if live {
                 while let Ok(c) = keys.try_recv() {
                     cmd = c;
@@ -320,8 +415,8 @@ fn main() -> Result<()> {
             let [u, v, r] = cmd.sticks;
             print!(
                 "{ox} {oy} {h} {} {} {w} {u} {v} {r} {} {} {}",
-                vx * scale,
-                vy * scale,
+                vx,
+                vy,
                 cmd.buttons,
                 field.rpm(),
                 a.rpm
@@ -335,15 +430,18 @@ fn main() -> Result<()> {
                     field.hive_angle(blue)
                 )
             }
-            println!();
+            println!(" {}", field.drive.volts);
             let reply = input()?;
             let mut parts = reply.splitn(4, '\t');
-            output = numbers(parts.next().unwrap())?
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("invalid actuator frame"))?;
+            let powers = numbers(parts.next().unwrap())?;
+            ensure!(powers.len() == 16, "invalid actuator frame");
+            output.copy_from_slice(&powers[..11]);
             motors.push_back((
                 t + a.drive_delay_ms as f64 / 1000.,
-                [output[0], output[1], output[2]],
+                (
+                    [powers[12], powers[13], powers[14], powers[15]],
+                    powers[11] != 0.,
+                ),
             ));
             let mut event = String::new();
             if auto {
@@ -372,8 +470,16 @@ fn main() -> Result<()> {
             frame.row[0] = t;
             frame.row[1..7].copy_from_slice(&state);
             frame.row[7..14].copy_from_slice(&output[..7]);
-            frame.row[14..].copy_from_slice(&[ox + start[0], oy + start[1], h]);
+            frame.row[14..].copy_from_slice(&[ox + expected[0], oy + expected[1], h]);
             field.snapshot(&output, &mut frame);
+            frame.drive = Some([
+                field.drive.volts as f32,
+                applied.1 as u8 as f32,
+                applied.0[0] as f32,
+                applied.0[1] as f32,
+                applied.0[2] as f32,
+                applied.0[3] as f32,
+            ]);
             if live && tx.send((frame.clone(), event)).is_err() {
                 closed = true;
                 if auto {
@@ -401,6 +507,31 @@ fn main() -> Result<()> {
                 "-loop{}-drive{}-pods{}_{}",
                 a.loop_ms, a.drive_delay_ms, a.pod_error[0], a.pod_error[1]
             );
+        }
+        if a.start_error != [0.; 3] {
+            suffix += &format!("-start{dx}_{dy}_{degrees}");
+        }
+        if a.velocity_ms > 0 {
+            suffix += &format!("-vel{}", a.velocity_ms);
+        }
+        if !a.breakaway.is_empty() {
+            let [f, l, r] = drive.breakaway;
+            suffix += &format!("-friction{f}_{l}_{r}");
+        }
+        if a.volts != 12. {
+            suffix += &format!("-{}V", a.volts);
+        }
+        if a.sag != 0. {
+            suffix += &format!("-sag{}", a.sag);
+        }
+        if a.wheel_scale != [1.; 4] {
+            suffix += &format!(
+                "-w{}_{}_{}_{}",
+                a.wheel_scale[0], a.wheel_scale[1], a.wheel_scale[2], a.wheel_scale[3]
+            );
+        }
+        if a.camera_ms != 10 || a.vision_delay_ms != 0 {
+            suffix += &format!("-cam{}-lag{}", a.camera_ms, a.vision_delay_ms);
         }
         let path = format!("runs/{label}-{}{suffix}.csv", a.body);
         fs::create_dir_all("runs")?;
@@ -459,6 +590,29 @@ fn main() -> Result<()> {
         run()
     }
 }
+// Model startup at the configured pose even when the actual chassis is
+// misplaced. Rotate both displacement and velocity into the assumed frame.
+fn relative_pose(
+    [x, y, h, vx, vy, w]: [f64; 6],
+    start: [f64; 2],
+    yaw: f64,
+    scale: f64,
+) -> [f64; 6] {
+    let (s, c) = yaw.sin_cos();
+    let rotate = |x: f64, y: f64| ((c * x + s * y) * scale, (c * y - s * x) * scale);
+    let (x, y) = rotate(x - start[0], y - start[1]);
+    let (vx, vy) = rotate(vx, vy);
+    [x, y, h - yaw, vx, vy, w]
+}
+
+fn window_start(samples: &mut VecDeque<(f64, [f64; 6])>, ms: u64) -> (f64, [f64; 6]) {
+    let cutoff = samples.back().unwrap().0 - ms as f64 / 1000.;
+    while samples.len() > 1 && samples[1].0 <= cutoff + 1e-9 {
+        samples.pop_front();
+    }
+    samples[0]
+}
+
 fn scripted(name: &str, t: f64, sticks: &[f64]) -> Controls {
     let mut c = Controls::default();
     match name {
@@ -474,16 +628,18 @@ fn scripted(name: &str, t: f64, sticks: &[f64]) -> Controls {
         }
         "shoot" if (0.2..0.3).contains(&t) || (2.8..2.9).contains(&t) => c.buttons = 32,
         "intake" => {
-            if t < 0.1 || (2.6..2.7).contains(&t) {
+            if t < 0.1 || (2.85..2.95).contains(&t) {
                 c.buttons |= 4
             }
             if (0.5..2.).contains(&t) {
                 c.buttons |= 1
             }
             if (0.6..0.95).contains(&t) {
-                c.sticks[0] = 0.12
+                // Approach at about 9 in/s after rolling losses.
+                c.sticks[0] = 0.18
             }
-            if (2.0..2.5).contains(&t) {
+            // Leave a clear ejection path for all four pieces.
+            if (2.0..2.75).contains(&t) {
                 c.sticks[0] = -0.3
             }
             if (3.2..3.3).contains(&t) {
@@ -541,6 +697,26 @@ fn tape_report(frames: &[Frame]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placement_error_rotates_both_odometry_and_velocity() {
+        let yaw = std::f64::consts::FRAC_PI_2;
+        let reading = relative_pose([15., 23., yaw, 0., 4., 0.5], [15., 20.], yaw, 1.1);
+        for (actual, expected) in reading.into_iter().zip([3.3, 0., 0., 4.4, 0., 0.5]) {
+            assert!((actual - expected).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn velocity_history_is_bounded_and_rounds_up_to_a_physics_tick() {
+        let mut history = VecDeque::from([(0., [0.; 6])]);
+        assert_eq!(window_start(&mut history, 5).0, 0.);
+        for i in 1..=20 {
+            history.push_back((i as f64 * physics::STEP, [0.; 6]));
+        }
+        assert_eq!(window_start(&mut history, 5).0, 17. * physics::STEP);
+        assert_eq!(history.len(), 4);
+    }
 
     #[test]
     fn pod_motion_includes_velocity_and_initial_heading() {

@@ -55,7 +55,8 @@ public final class DesktopSim {
         SimPlanner planner = null;
         if (scenario.equals("auto")) {
             String[] setup = in.readLine().split(" ");
-            planner = new SimPlanner(Alliance.valueOf(setup[0]), FieldMap.Start.valueOf(setup[1]));
+            planner = new SimPlanner(Alliance.valueOf(setup[0]), FieldMap.Start.valueOf(setup[1]),
+                    Integer.parseInt(setup[2]), Integer.parseInt(setup[3]));
             out.write(planner.setup() + "\n");
             out.flush();
         }
@@ -96,17 +97,18 @@ public final class DesktopSim {
             // The first sensor sample starts the clock after both sides have loaded.
             out.write("ready\n");
             out.flush();
-            boolean started = false;
+            boolean started = false, stopped = false;
             while (true) {
                 String line = in.readLine();
                 if (line == null) throw new IOException("Physics stopped without a final frame");
                 if (line.equals("stop")) return;
                 String[] sample = line.split(" ");
-                if (sample.length != (planner == null ? 12 : 16)) throw new IOException("Invalid sensor frame: " + line);
+                if (sample.length != (planner == null ? 13 : 17)) throw new IOException("Invalid sensor frame: " + line);
                 double[] v = new double[sample.length];
                 for (int i = 0; i < v.length; i++) v[i] = Double.parseDouble(sample[i]);
                 sim.outtakeMotor.setVelocity(v[10] * Outtake.TICKS_PER_REV / 60);
                 overrideRpm[0] = v[11];
+                sim.volts = v[v.length - 1];
                 if (planner != null) {
                     planner.observe(sim, v);
                     if (!started) sim.robot.initCycle();
@@ -140,12 +142,20 @@ public final class DesktopSim {
                     }
                 }
                 sim.robot.cycle();
+                if (planner != null && !routine.isScheduled() && !stopped) {
+                    // Match AutoBase while the simulator records the final coast.
+                    sim.robot.stopMechanisms();
+                    sim.robot.drive.stop();
+                    stopped = true;
+                }
                 SimDrivetrain d = sim.drivetrain;
                 out.write(d.forward() + " " + d.strafe() + " " + d.turn() + " "
                         + sim.intakeMotor.power() + " " + sim.intakeServo.position() + " "
                         + sim.rampServo.position() + " " + (routine.isScheduled() ? 1 : 0)
                         + " " + sim.outtakeMotor.power() + " " + sim.transferMotor.power()
                         + " " + sim.outGateServo.position() + " " + sim.robot.outtake.targetRpm()
+                        + " " + (d.braking() ? 1 : 0)
+                        + " " + d.wheel(0) + " " + d.wheel(1) + " " + d.wheel(2) + " " + d.wheel(3)
                         + (planner == null ? "" : planner.report(routine.isScheduled())) + "\n");
                 out.flush();
             }

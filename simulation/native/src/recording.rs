@@ -38,6 +38,7 @@ pub struct Frame {
     pub mechanism: Option<[f32; 3]>,
     pub outtake: Option<[f32; 6]>,
     pub rotors: Vec<f32>,
+    pub drive: Option<[f32; 6]>,
 }
 #[derive(Clone, Debug)]
 pub struct Recording {
@@ -117,7 +118,12 @@ impl Recording {
                 frame.game = values.to_vec();
             }
             let arrays = npz.names()?;
-            for (key, width) in [("mechanism", 3), ("outtake", 6), ("rotors", 13)] {
+            for (key, width) in [
+                ("mechanism", 3),
+                ("outtake", 6),
+                ("rotors", 13),
+                ("drive", 6),
+            ] {
                 if !arrays.iter().any(|k| k == key) {
                     continue;
                 }
@@ -127,6 +133,7 @@ impl Recording {
                 }
                 for (f, r) in frames.iter_mut().zip(a.rows()) {
                     match key {
+                        "drive" => f.drive = Some([r[0], r[1], r[2], r[3], r[4], r[5]]),
                         "mechanism" => f.mechanism = Some([r[0], r[1], r[2]]),
                         "outtake" => f.outtake = Some([r[0], r[1], r[2], r[3], r[4], r[5]]),
                         _ => {
@@ -177,6 +184,15 @@ impl Recording {
         npz.add_array("mechanism", &mech)?;
         npz.add_array("outtake", &out)?;
         npz.add_array("rotors", &rotors)?;
+        if self.frames.iter().any(|f| f.drive.is_some()) {
+            let drive = rows(
+                &self.frames,
+                |f| f.drive.as_ref().map(|a| a.as_slice()),
+                6,
+                "drive",
+            )?;
+            npz.add_array("drive", &drive)?;
+        }
         npz.finish()?;
         meta.as_object_mut()
             .context("metadata must be a JSON object")?
@@ -218,6 +234,10 @@ fn replay_round_trip() -> Result<()> {
     assert_eq!(f.mechanism, rec.frames[0].mechanism);
     assert_eq!(f.contact, "back,flower");
     assert_eq!(f.rotors.len(), 13);
+    assert_eq!(f.drive, None);
+    rec.frames[0].drive = Some([11.8, 1., -0.4, 0.4, 0.4, -0.4]);
+    rec.save(&path)?;
+    assert_eq!(Recording::load(&path)?.frames[0].drive, rec.frames[0].drive);
     rec.frames[0].rotors.pop();
     assert!(rec.save(&path).is_err());
     std::fs::remove_dir_all(folder)?;

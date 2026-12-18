@@ -11,6 +11,9 @@ import org.firstinspires.ftc.teamcode.field.FieldMap;
 import org.firstinspires.ftc.teamcode.field.GameRules;
 import org.firstinspires.ftc.teamcode.routines.PlannedRoutine;
 import org.firstinspires.ftc.teamcode.util.Timeouts;
+import org.firstinspires.ftc.teamcode.vision.VisionSample;
+
+import java.util.ArrayDeque;
 
 /** Desktop equivalent of PlannerAutoBase. The world uses red coordinates throughout. */
 final class SimPlanner {
@@ -28,7 +31,17 @@ final class SimPlanner {
     private boolean parked;
     private String result = "running";
 
+    private final int cameraMs, latencyMs;
+    private final ArrayDeque<VisionSample> pending = new ArrayDeque<>();
+    private long nextCapture;
+
     SimPlanner(Alliance alliance, FieldMap.Start placement) {
+        this(alliance, placement, 0, 0);
+    }
+
+    SimPlanner(Alliance alliance, FieldMap.Start placement, int cameraMs, int latencyMs) {
+        this.cameraMs = cameraMs;
+        this.latencyMs = latencyMs;
         this.alliance = alliance;
         sign = alliance == Alliance.RED ? 1 : -1;
         start = placement.pose();
@@ -64,11 +77,27 @@ final class SimPlanner {
         Pose truth = rotate(new Pose(v[12], v[13], v[14]));
         parked = GameRules.parked(FieldMap.footprint(truth));
         sim.camera.online = true;
-        sim.camera.sample = frame(truth, sign * v[15]).build();
+        capture(sim, truth, sign * v[15], System.currentTimeMillis());
+    }
+
+    // Keep the last delivered sample between polls. Vision's stale-frame and
+    // heading compensation logic must see its original capture timestamp.
+    void capture(SimRobot sim, Pose truth, double angle, long now) {
+        if (now >= nextCapture) {
+            pending.add(frame(truth, angle, now + latencyMs, latencyMs).build());
+            nextCapture = now + cameraMs;
+        }
+        while (!pending.isEmpty() && pending.peek().parsedAtMs <= now) {
+            sim.camera.sample = pending.remove();
+        }
     }
 
     FakeVisionSource.Frame frame(Pose pose, double angle) {
-        FakeVisionSource.Frame frame = new FakeVisionSource.Frame(System.currentTimeMillis(), 0);
+        return frame(pose, angle, System.currentTimeMillis(), 0);
+    }
+
+    private FakeVisionSource.Frame frame(Pose pose, double angle, long parsedAt, int latency) {
+        FakeVisionSource.Frame frame = new FakeVisionSource.Frame(parsedAt, latency);
         // Only the near end is visible. Approximate tag row centres 15.5 in along
         // the beam and 3 in below it. Feed individual tag positions to Vision.
         int side = pose.x() < 72 ? -1 : 1;

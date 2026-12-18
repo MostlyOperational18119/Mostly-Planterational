@@ -99,30 +99,54 @@ class ControllerTest(unittest.TestCase):
             self.assertEqual(data["frames"][shoot, 2], 4)
             self.assertEqual(data["outtake"][-1, -1], 7)
 
-    def test_back_wall_alignment_miss_is_detected(self):
-        # Deliberate lever-arm error puts the requested centre through the wall.
-        # Use a geometric fault because the oscillation threshold varies with host timing.
+    def test_back_wall_false_success_is_detected(self):
+        # A large lever-arm error puts the roller outside the tape. The planner
+        # still runs the intake and claims success based on odometry alone.
         result = subprocess.run(
             [str(HERE / "run"), "auto", "--start", "audience", "--alliance", "red",
              "--loop-ms", "20", "--drive-delay-ms", "10", "--delay-ms", "8",
-             "--pod-error", "-3", "0", "--require-tape-pickup", "--label", "wall-miss"],
+             "--pod-error", "5", "0", "--require-tape-pickup", "--label", "wall-miss"],
             capture_output=True, text=True, timeout=90,
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("No confirmed back-wall pickup", result.stderr)
-        self.assertIn("alignment missed", result.stderr)
-        self.assertIn("intake started=false", result.stderr)
-        path = HERE / "runs/wall-miss-measured-8ms-1x-loop20-drive10-pods-3_0.csv"
+        self.assertIn("intake started=true, inventory change +0", result.stderr)
+        path = HERE / "runs/wall-miss-measured-8ms-1x-loop20-drive10-pods5_0.csv"
         with path.open() as file:
             rows = list(csv.DictReader(file))
         decisions = json.loads(path.with_suffix(".json").read_text())["decisions"]
         first = next(i for i, msg in decisions if "COLLECT at back-wall line" in msg)
-        end, decision = decisions[-1]
-        self.assertIn("PARK", decision)
-        # The preload feed runs the intake before this approach.
-        approach = rows[first:end]
-        self.assertTrue(any("back" in r["contact"] for r in approach))
-        self.assertTrue(all(float(r["intake"]) == 0 for r in approach))
+        end = next(i for i, msg in decisions if i > first and "back-wall line: in range" in msg)
+        self.assertTrue(any(float(r["intake"]) > 0 for r in rows[first:end]))
+        self.assertGreater(float(rows[end]["x_in"]) - float(rows[end]["odom_x_in"]), 4)
+        with np.load(path.with_suffix(".game.npz")) as data:
+            self.assertEqual(data["frames"][first:end+1, 2].max(), 0)
+            # Give delayed hub writes time to arrive after AutoBase shutdown.
+            np.testing.assert_array_equal(data["drive"][-1, 2:], 0)
+            np.testing.assert_array_equal(data["outtake"][-1, 1:4], 0)
+            self.assertEqual(float(rows[-1]["intake"]), 0)
+
+    def test_breakaway_and_battery_through_sdk(self):
+        for power in (0.12, 0.35):
+            label = f"strafe-{int(100 * power)}"
+            subprocess.run(
+                [str(HERE / "run"), "drive", "--seconds", "0.6", "--sticks", "0", str(power), "0",
+                 "--volts", "11.8", "--sag", "1.5", "--label", label],
+                check=True, timeout=90, capture_output=True, text=True,
+            )
+            path = HERE / "runs" / f"{label}-measured-11.8V-sag1.5.csv"
+            with path.open() as file:
+                rows = list(csv.DictReader(file))
+            with np.load(path.with_suffix(".game.npz")) as data:
+                drive = data["drive"]
+                self.assertEqual(len(rows), len(drive))
+                self.assertLess(drive[:, 0].min(), 11.8)
+                np.testing.assert_allclose(drive[-1, 2:], [-power, power, power, -power])
+            travel = float(rows[-1]["y_in"]) - float(rows[0]["y_in"])
+            if power < 0.2:
+                self.assertLess(abs(travel), 0.01)
+            else:
+                self.assertGreater(travel, 5)
 
     def test_drive_delay_precedes_sensor_delay(self):
         subprocess.run(

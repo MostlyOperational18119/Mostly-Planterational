@@ -11,6 +11,25 @@ import org.firstinspires.ftc.teamcode.subsystems.Vision;
 import org.junit.Test;
 
 public class SimPlannerTest {
+    @Test public void cameraDeliversTheCapturedPoseAfterProcessingAndHoldsItBetweenFrames() {
+        SimPlanner auto = new SimPlanner(Alliance.RED, FieldMap.Start.AUDIENCE, 10, 15);
+        SimRobot sim = new SimRobot(auto.start);
+        Pose away = new Pose(124, 84.75, 0);
+        double tip = Math.toRadians(-30);
+        auto.capture(sim, new Pose(124, 84.75, Math.PI), tip, 100);
+        auto.capture(sim, away, tip, 105);
+        auto.capture(sim, away, tip, 110);
+        assertNull(sim.camera.sample);
+        auto.capture(sim, away, tip, 116);
+        assertEquals(4, sim.camera.sample.tagCount());
+        assertEquals(100, sim.camera.sample.captureTimeMs());
+        auto.capture(sim, away, tip, 124);
+        assertEquals(100, sim.camera.sample.captureTimeMs());
+        auto.capture(sim, away, tip, 125);
+        assertEquals(0, sim.camera.sample.tagCount());
+        assertEquals(110, sim.camera.sample.captureTimeMs());
+    }
+
     @Test public void mirroredStartsSeeTheSameRelativeCellAndTrackTheTip() {
         for (Alliance alliance : Alliance.values()) {
             int sign = alliance == Alliance.RED ? 1 : -1;

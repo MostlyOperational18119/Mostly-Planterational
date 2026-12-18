@@ -259,7 +259,7 @@ fn flight_inherits_lateral_velocity() {
     let i = f.held[0];
     for j in 0..900 {
         let mut o = shot(2450., 0.75, j >= 700);
-        o[1] = 0.2;
+        o[1] = 0.30; // establish motion above lateral breakaway
         f.step(&o);
         if f.shots > 0 {
             break;
@@ -268,4 +268,42 @@ fn flight_inherits_lateral_velocity() {
     let vy = f.v(BALL + 6 * i as i32 + 1);
     assert_eq!(f.shots, 1);
     assert!(vy > 0.2 && (vy - f.v(1)).abs() < 0.06);
+}
+
+#[test]
+fn breakaway_is_in_robot_axes_and_rolling_needs_less_power() {
+    for sign in [-1., 1.] {
+        let mut f = field([30., 30.], PI / 2., 0);
+        let mut o = IDLE;
+        o[1] = sign * 0.12;
+        run(&mut f, 200, o);
+        assert!((f.state()[0] - 30.).abs() < 0.01);
+        o[1] = sign * 0.35;
+        run(&mut f, 150, o);
+        assert!(-sign * f.state()[3] > 13.);
+        o[1] = sign * 0.12;
+        run(&mut f, 200, o);
+        assert!(-sign * f.state()[3] > 2.);
+        o[1] = -sign * 0.35;
+        run(&mut f, 250, o);
+        assert!(sign * f.state()[3] > 13.);
+    }
+}
+
+#[test]
+fn float_rolls_farther_than_brake() {
+    let travel = |brake| {
+        let mut f = field([24., 24.], 0., 0);
+        let mut o = IDLE;
+        o[0] = 0.4;
+        run(&mut f, 300, o);
+        let x = f.state()[0];
+        f.drive.brake = brake;
+        run(&mut f, 400, IDLE);
+        assert!(f.state()[3].abs() < 0.01);
+        f.state()[0] - x
+    };
+    let (float, brake) = (travel(false), travel(true));
+    assert!((float - 6.9).abs() < 0.8, "{float}");
+    assert!((brake - 3.).abs() < 0.6, "{brake}");
 }

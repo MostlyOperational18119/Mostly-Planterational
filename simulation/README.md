@@ -189,9 +189,8 @@ whether the robot overlapped the loading zone. A completed simulation can
 still miss park. Use `--fail-on-contact` to flag obstacle contact, including
 intentional approaches that touch a flower.
 
-This checkout includes the planner, router, field map, rules and drive helper
-from feat/dynamic-auto at `3cffb7d`, with the flower changes below. PlannerTuning applies that branch's
-transfer powers and flower dwell only for planner runs and tests. The desktop
+The simulator runs the Java planner in this checkout. PlannerTuning applies
+the dynamic-auto branch's transfer powers and flower dwell only for planner runs and tests. The desktop
 harness starts PlannedRoutine with the same 28-second deadline and localization
 guard as AutoBase. The default 30-second simulation limit leaves time to stop.
 Each run saves 0.35 seconds after the command ends. The start pose and three
@@ -204,34 +203,38 @@ SimPlanner feeds the real Vision subsystem synthetic tag positions for the
 near end of the alliance HIVE, using its physical pivot angle. The Limelight
 looks forward over the hood at 45° up. The lens position uses the CAD camera
 centre, 5.73 in behind the robot centre and 11.94 in above the floor. The
-70° × 55° field of view is estimated. Camera latency and occlusion are omitted. The planner
+70° × 55° field of view is estimated. The default camera samples on the first
+controller cycle at least 10 ms after the previous sample. Set
+`--camera-ms 20 --vision-delay-ms 35` to hold each result between polls and deliver it 35 ms
+late with its original capture time. Pipeline delay defaults to zero. The
+model omits occlusion and image processing. The planner
 estimates inventory from pickup attempts. It receives no simulator piece count.
 
 **Back-wall pickup.** From the audience start the planner joins the lane
 32 in from the alliance wall, past the area where the tipped HIVE can drop
 Nectar. It drives intake-first with the ramp up and the roller at Pollen height, then raises the roller for travel.
-The planner finishes its turn at a staging target 12.49 in from the back wall
-(half the chassis diagonal plus 2 in). Once within 1.5 in and 5° it strafes
-at a requested maximum of 8 in/s toward the 8 in lane. The final strafe has
-its own timeout of about 1.12 s. The sweep takes over as soon as the lane
-alignment check passes. The square chassis has 0.875 in of nominal side
-clearance during the sweep. Moving the entire lane to 8.4 in lost two of
-four Pollen in a simulator trial. Check the odometry origin, actual roller reach and
-wall clearance before field use. The controller can reject a missed approach
-or sweep, but cannot detect missing pieces after an otherwise successful drive.
-The end-to-end checks read the simulated inventory independently.
+The planner turns at a staging target 12.49 in from the back wall, starts
+the intake, slides at 0.35 power toward the 8 in lane and sweeps at 0.30
+power with heading and lateral correction. It stops after 400 ms without
+0.3 in of progress or when it reaches the end. The square chassis has
+0.875 in of nominal side clearance. The team confirmed tape pickup on the
+robot. In simulation, inventory is sensitive to placement and timing.
+At 18.6 in/s, Pollen spaced 2.89 in apart arrive about 155 ms apart.
+The simulated intake needs at least 180 ms between transfers, so whether
+each piece stays in contact matters. Measure throughput before tuning the
+real lane or sweep to a simulated count.
 
 ### Reproduce a missed tape approach
 
-Run the red audience planner with the same pickup check in normal and stressed
-conditions. Add `--live` to watch in 3D. The second command deliberately
-introduces faults and should return an error **after** saving the run.
+The second run deliberately introduces a large pod error. The planner can
+report success with the roller several inches outside the lane. The
+inventory check should return an error after saving the run.
 
 ```sh
 ./simulation/run auto --start audience --alliance red --require-tape-pickup
 ./simulation/run auto --start audience --alliance red --require-tape-pickup \
-  --loop-ms 32 --drive-delay-ms 24 --delay-ms 34 --pod-error -1.3 -1.3 --label tape-combined
-./simulation/run replay simulation/runs/tape-combined-measured-34ms-1x-loop32-drive24-pods-1.3_-1.3.csv
+  --loop-ms 20 --drive-delay-ms 10 --delay-ms 8 --pod-error 5 0 --label wall-miss
+./simulation/run replay simulation/runs/wall-miss-measured-8ms-1x-loop20-drive10-pods5_0.csv
 ```
 
 The back-wall report counts changes in physical turn direction before intake
@@ -255,13 +258,17 @@ These are **stress inputs**, not measurements of the Control Hub.
   minus configured. FORWARD is the fore/aft location error of the strafe pod,
   LEFT the lateral error of the forward pod. Both default to zero. A turn
   changes the reported position and velocity, leaving ground truth alone.
+- `--velocity-ms 20` estimates velocity from the last 20 ms of delayed
+  pose samples. The interval rounds up to a 2 ms physics tick. The default
+  uses instantaneous velocity. Neither option alters physical motion directly.
+- `--start-error 0.5 0.25 1` places the actual robot half an inch farther
+  along alliance X, a quarter inch along Y and one degree counterclockwise
+  from the configured auto start. Odometry still starts at the expected
+  pose. Vision and parking use physical truth. A pose that intersects a
+  wall or other obstacle is rejected.
 
-For the example, a 90° left turn introduces +2.6 in of reported X error.
-At the wall the centre is already 7.125 in out, so the planner sees about
-9.73 in against an 8 in goal. Even square to the wall it cannot meet
-the 1.5 in entry tolerance. Try omitting the timing flags to isolate that
-effect. Timing alone can also cause oscillation and a missed approach,
-with results sensitive to the host's actual cycle time.
+With `--pod-error 5 0`, a 90° left turn introduces −5 in of reported X
+error. When odometry says 8 in, the physical centre is about 13 in out.
 
 To check this hypothesis on the robot, use **Test: Heading** in open space.
 Mark the chassis centre, zero with X, release the controls and turn the robot
@@ -269,7 +276,7 @@ Mark the chassis centre, zero with X, release the controls and turn the robot
 check that the centre stayed put. For an exact quarter turn with negligible
 translation, the equivalent FORWARD and LEFT errors are (Y − X)/2 and
 −(X + Y)/2. Repeat before drawing conclusions. In a failed auto, capture
-the Driver Station's `alignment missed` line with dx, dy and heading.
+the Driver Station's remaining distance and lane offset.
 Avoid changing tuned offsets based on the synthetic example.
 
 ### Flower pickup
@@ -284,8 +291,14 @@ base at x = 129.8 in while trying to reach x = 131 in. Both flower pickups
 now approach square with the front ramp lowered, stop driving during the
 dwell and pull clear before folding. The planner budgets the return to the
 staging pose, so a late second shot can lead directly to park. Both approaches
-target 18.35 in from the wall at 6 in/s and release the drive within 0.25 in
-of the target. If the retreat ends outside the staging pose tolerance, the
+target 18.35 in from the wall. The planner budgets 6 in/s. The original
+speed-limited follower asked for about 0.09 power and stalled under the
+provisional forward friction. The short flower legs now use 0.18 power,
+dropping to 0.14 in the final 2 in. At 0.68 in remaining, the robot brakes
+for 200 ms and checks whether it still needs to move to within 0.30 in.
+Progress is measured along the approach axis so a sideways error cannot
+keep the robot pushing past the flower. The robot backs out at 0.18 power.
+Each leg has a timeout. If the retreat ends outside the staging pose tolerance, the
 routine stops with the ramp down and skips parking to avoid turning into
 the flower.
 Verify reach, coasting distance and fold clearance on the robot.
@@ -401,6 +414,46 @@ Turn and corner run the same quarter turn at different wall distances. Wall
 reverses into the back wall, pulls away and stops. Drive accepts constant
 forward, left and counterclockwise stick inputs from -1 to 1.
 
+### Drive calibration and stress tests
+
+```sh
+./simulation/run drive --sticks 0 0.12 0 --seconds 0.6 --label strafe-low
+./simulation/run drive --sticks 0 0.35 0 --seconds 0.6 --label strafe-high
+./simulation/run auto --start scoring --breakaway 0.10 0.20 0.06 --volts 12.6 --sag 1.5
+./simulation/run auto --wheel-scale 0.95 1 1 1 --velocity-ms 20 --start-error 0.5 0 0
+```
+
+The drivetrain applies body-frame forces and yaw torque at every MuJoCo
+substep. Static friction opposes effort up to a breakaway threshold. As the
+chassis moves, resistance transitions to rolling drag, allowing smaller
+steering inputs while moving. The 12 V full speeds (74.09 forward and
+58.21 sideways in/s), FLOAT decelerations (51.20 and 62.15 in/s²) and
+BRAKE distance curves come from the team's Foresight AutoTune constants.
+BRAKE uses the slope of the fitted distance curve to estimate deceleration.
+The Java bridge passes the four normalized, cached motor writes and the
+zero-power mode. BRAKE and FLOAT differ when the entire drive is neutral.
+
+- `--breakaway F L Y` defaults to 0.10 forward, 0.20 left and 0.06 yaw at
+  12 V. The first two are JVM test assumptions. Yaw, the transition speed,
+  acceleration limits and motor response times are provisional. Setting all
+  three to zero disables static resistance while retaining rolling losses.
+- `--volts` defaults to 12. The drive, intake, transfer and flywheel respond
+  to terminal voltage. The robot's battery subsystem reads it every 100 ms.
+  `--sag` gives the estimated drop in volts with all four drive motors
+  stalled at full power. It defaults to zero. The load estimate uses duty,
+  back EMF and approximate mechanism loads. It does not predict battery life.
+- `--wheel-scale FL FR BL BR` multiplies wheel effort after the hub write
+  cache and drive delay. All four default to 1. This models a weak motor
+  approximately, without individual wheel slip or roller contacts.
+
+For calibration, start each axis from rest on practice tiles in both
+directions. Record the smallest repeatable normalized power that starts
+motion and the loaded voltage. Multiply that power by volts / 12 to get
+the corresponding breakaway input. Separately measure the lowest power
+that sustains motion. Compare stopping distances from the same initial
+speed with BRAKE and FLOAT. Repeat with a charged and a partly used pack.
+Change one simulator option at a time and compare the CSV velocity traces.
+
 The map shows the collision footprint in teal, the sensed pose in gold when
 odometry errors are enabled, and contacts in red. Space pauses, left/right step
 by 0.1 s, comma/period step one recorded frame, Home restarts and clicking the timeline seeks. Runs save a CSV, matching JSON and a compressed `.game.npz` file in the ignored
@@ -411,6 +464,10 @@ measured RPM, target RPM, motor power, transfer power, modeled gate position
 and cumulative shots released. The `rotors` array holds shaft angles in radians
 for the flywheel, counter-rollers and transfer surfaces. The `mechanism` array holds the arm angle,
 ramp angle and roller spin in radians for each frame. Older two-file replays show the initial field layout.
+New recordings include a `drive` array with six columns per frame. These
+are terminal volts, BRAKE (1) or FLOAT (0), and applied FL, FR, BL, BR
+duties before wheel scaling. These can lag the CSV commands. The JSON
+records model inputs and overrides add suffixes to the filenames.
 A repeat replaces the same named run. Use --label to keep separate trials.
 Metadata includes the projected robot outline, so keep CAD-derived runs private.
 

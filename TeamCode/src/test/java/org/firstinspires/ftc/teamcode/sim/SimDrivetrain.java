@@ -32,8 +32,11 @@ public final class SimDrivetrain implements Drivetrain {
 
     private double forward, strafe, turn;
     private boolean manual;
+    private boolean brake = true;
+    boolean braking() { return brake; }
     private final double[] applied = new double[4];
-    private double threshold;
+    double wheel(int index) { return applied[index]; }
+    private double threshold = -1;
 
     /** Desktop physics only. Keep the lightweight JVM command tests ideal. */
     void useMotorCache(double powerThreshold) {
@@ -43,6 +46,7 @@ public final class SimDrivetrain implements Drivetrain {
     @Override
     public void drive(DrivePowers powers, boolean manual) {
         this.manual = manual;
+        brake = manual; // Pedro Mecanum uses FLOAT for path following and BRAKE for manual.
         // Mecanum wheel powers are forward ± strafe ± turn; it scales them down together when
         // any exceeds 1, which caps |forward| + |strafe| + |turn| at 1.
         double sum = Math.abs(powers.forward()) + Math.abs(powers.strafe()) + Math.abs(powers.turn());
@@ -50,7 +54,7 @@ public final class SimDrivetrain implements Drivetrain {
         forward = powers.forward() * scale;
         strafe = powers.strafe() * scale;
         turn = powers.turn() * scale;
-        if (threshold > 0) {
+        if (threshold >= 0) {
             // Pedro revhub CachedMotor filters each normalized wheel independently.
             double[] requested = wheels(powers);
             for (int i = 0; i < applied.length; i++) {
@@ -87,6 +91,7 @@ public final class SimDrivetrain implements Drivetrain {
 
     @Override
     public void stop() {
+        brake = true;
         forward = strafe = turn = 0;
         java.util.Arrays.fill(applied, 0);
     }
@@ -94,6 +99,7 @@ public final class SimDrivetrain implements Drivetrain {
     @Override
     public void stop(boolean brake) {
         stop();
+        this.brake = brake;
     }
 
     @Override

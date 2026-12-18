@@ -1,6 +1,8 @@
 //! Field coordinates are inches, MuJoCo coordinates are metres.
+mod drive;
 use crate::recording::Frame;
 use anyhow::{ensure, Context, Result};
+pub use drive::{chassis, load, Drive};
 use glam::{DVec2, DVec3};
 use serde_json::{json, Value};
 use std::{
@@ -74,6 +76,7 @@ pub fn kind(i: usize) -> usize {
 }
 const SLOTS: [(f64, f64); 4] = [(-2.25, 5.54), (-0.12, 3.48), (2.72, 3.48), (5.56, 3.48)];
 pub struct Field {
+    pub drive: Drive,
     model: Model,
     obstacles: Vec<i32>,
     rubber: i32,
@@ -140,6 +143,7 @@ impl Field {
             Ok(i)
         };
         let mut f = Self {
+            drive: Drive::default(),
             model,
             obstacles: BOXES.iter().map(|(n, _)| geom(n)).collect::<Result<_>>()?,
             rubber: geom("rubber")?,
@@ -446,17 +450,20 @@ impl Field {
             }
         }
     }
-    pub fn step(&mut self, o: &[f64; 11]) -> BTreeSet<&'static str> {
+    pub fn local_velocity(&self) -> [f64; 3] {
         let (s, c) = self.q(2).sin_cos();
-        let ax = (o[0] * 74.087 * IN - (c * self.v(0) + s * self.v(1))) / 0.095;
-        let ay = (o[1] * 58.215 * IN - (-s * self.v(0) + c * self.v(1))) / 0.115;
-        let scale = 12. / (ax.hypot(ay) / 6.).max(1.);
-        self.force(0, scale * (c * ax - s * ay));
-        self.force(1, scale * (s * ax + c * ay));
-        self.force(
-            2,
-            0.32 * ((o[2] * TURN_LIMIT - self.v(2)) / 0.085).clamp(-30., 30.),
-        );
+        [
+            c * self.v(0) + s * self.v(1),
+            -s * self.v(0) + c * self.v(1),
+            self.v(2),
+        ]
+    }
+    pub fn step(&mut self, o: &[f64; 11]) -> BTreeSet<&'static str> {
+        let mut powered = *o;
+        for i in [3, 7, 8] {
+            powered[i] *= self.drive.volts / 12.;
+        }
+        let o = &powered;
         let arm = if o[4] < 0.78 {
             2. - 1.73 * ((o[4] - 0.15) / 0.63).clamp(0., 1.)
         } else {
@@ -492,6 +499,12 @@ impl Field {
         let dt = STEP / n as f64;
         let mut hits = BTreeSet::new();
         for _ in 0..n {
+            let (s, c) = self.q(2).sin_cos();
+            let local = self.local_velocity();
+            let [ax, ay, yaw] = self.drive.acceleration([o[0], o[1], o[2]], local, dt);
+            self.force(0, 12. * (c * ax - s * ay));
+            self.force(1, 12. * (s * ax + c * ay));
+            self.force(2, 0.32 * yaw);
             self.launch(dt, o);
             unsafe { sim_step(self.model.0, dt) }
             self.refresh();
