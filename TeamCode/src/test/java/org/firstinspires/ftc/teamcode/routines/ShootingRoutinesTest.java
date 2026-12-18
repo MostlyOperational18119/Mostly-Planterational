@@ -497,6 +497,45 @@ public class ShootingRoutinesTest {
     }
 
     @Test
+    public void anAutoFeedEndsOnceTheHiveTips() {
+        // On the robot the full 5 s preload feed sat the robot still long after the HIVE had
+        // tipped. The feed now ends once the CELL shot at reads down.
+        Outtake.SPIN_UP_MS = 0;
+        sim.camera.online = true;
+        double d = RangeController.SHOT_DISTANCE_IN;
+        Command routine = ShootingRoutines.rangeAndShoot(sim.robot, Alliance.RED, 5000);
+        see(d, 0);
+        sim.cycle();
+        routine.schedule();
+
+        long fedAt = 0, deadline = System.nanoTime() + 6_000_000_000L;
+        while (routine.isScheduled() && System.nanoTime() < deadline) {
+            boolean tipped = fedAt != 0
+                    && System.nanoTime() - fedAt > ShootingRoutines.FEED_MIN_MS * 1e6 / 2;
+            sim.camera.sample = new FakeVisionSource.Frame(System.currentTimeMillis(), 0)
+                    .cluster(Cell.RED_FAR, d, 0, tipped ? 30 : 49).build();
+            sim.cycle();
+            if (fedAt == 0 && sim.robot.transfer.running()) fedAt = System.nanoTime();
+        }
+        assertTrue("never fed", fedAt != 0);
+        assertFalse("feed ran its full time", routine.isScheduled());
+        double fedMs = (System.nanoTime() - fedAt) / 1e6;
+        assertTrue("fed " + fedMs + " ms", fedMs >= ShootingRoutines.FEED_MIN_MS - 50
+                && fedMs < ShootingRoutines.FEED_MIN_MS + ShootingRoutines.TIP_CONFIRM_MS + 700);
+    }
+
+    @Test
+    public void afterAutoTheMechanismsStayStopped() {
+        sim.cycles(3);
+        assertTrue(sim.outtakeMotor.power() > 0);       // the idles, before
+        sim.robot.stopMechanisms();
+        sim.cycles(5);
+        assertEquals(0, sim.outtakeMotor.power(), 0);
+        assertEquals(0, sim.transferMotor.power(), 0);
+        assertEquals(0, sim.intakeMotor.power(), 0);
+    }
+
+    @Test
     public void tooCloseInAutoItShootsFromWhereItIsWithoutBackingUp() {
         Outtake.SPIN_UP_MS = 0;
         sim.camera.online = true;

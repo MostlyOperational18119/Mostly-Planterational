@@ -77,6 +77,15 @@ public final class ShootingRoutines {
     public static double PRELOAD_FEED_MS = 5000;
 
     /**
+     * An autonomous feed ends early once the HIVE has tipped (see {@link #hiveTipped}): the
+     * CELL shot at must read down for this long, so one low frame does not stop the feed.
+     */
+    public static double TIP_CONFIRM_MS = 300;
+
+    /** ...and never before this much of the feed, ms. */
+    public static double FEED_MIN_MS = 800;
+
+    /**
      * How long {@link #rangeAndShoot} drives and aims before feeding anyway. Longer than
      * {@link #AIM_TIMEOUT_MS}, which only turns: this also closes the range from the start.
      */
@@ -566,7 +575,9 @@ public final class ShootingRoutines {
                         Timeouts.limit(Commands.waitUntil(() -> autoReadyToShoot(r, alliance)),
                                 RANGE_TIMEOUT_MS),
                         Commands.waitMs(settleMs),
-                        Timeouts.limit(feed(r, AUTO_INTAKE_POWER), feedMs)
+                        Groups.race(
+                                Timeouts.limit(feed(r, AUTO_INTAKE_POWER), feedMs),
+                                hiveTipped(r, alliance))
                 ),
                 r.outtake.spinFor(() -> r.shotDistance(alliance)),
                 r.drive.aimedTeleopDrive(() -> {
@@ -575,6 +586,35 @@ public final class ShootingRoutines {
                     return Double.isNaN(f) ? 0 : Math.max(0, f);   // forward only, never back
                 }, () -> 0, () -> 0, aimError)
         );
+    }
+
+    /**
+     * Finishes once the CELL that was up when it started has read down (its partner up) for
+     * {@link #TIP_CONFIRM_MS} without a break, and at least {@link #FEED_MIN_MS} have passed.
+     * Ends an autonomous feed early: once the HIVE has tipped, pollen still going in lands in
+     * a CELL that no longer scores, and the full feed time sat the robot still for seconds.
+     * Never finishes if no CELL was seen up at the start; the feed's own timeout ends it then.
+     */
+    static Command hiveTipped(Robot r, Alliance alliance) {
+        Cell[] target = {null};
+        long[] since = {-1}, start = {0};
+        return Command.build()
+                .setStart(() -> {
+                    target[0] = r.vision.upCell(alliance);
+                    since[0] = -1;
+                    start[0] = System.nanoTime();
+                })
+                .setDone(() -> {
+                    long now = System.nanoTime();
+                    Cell up = r.vision.upCell(alliance);
+                    if (target[0] == null || up != target[0].partner()) {
+                        since[0] = -1;
+                        return false;
+                    }
+                    if (since[0] < 0) since[0] = now;
+                    return now - since[0] >= TIP_CONFIRM_MS * 1e6
+                            && now - start[0] >= FEED_MIN_MS * 1e6;
+                });
     }
 
     /** {@link #readyToShoot} for {@link #rangeAndShoot}: closer than range also counts. */

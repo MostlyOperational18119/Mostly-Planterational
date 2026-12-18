@@ -232,6 +232,18 @@ public class Robot {
         for (int i = 0; i < subsystems.size(); i++) subsystems.get(i).stop();
     }
 
+    /**
+     * Stops the flywheel, transfer and intake, idles included, and holds them stopped; the
+     * drive is left alone. For the end of an autonomous routine: the idles exist to keep
+     * pollen queued for the next shot, and with no next shot they only drain the battery.
+     * Between cycles only, like {@link #stop()}.
+     */
+    public void stopMechanisms() {
+        outtake.stop();
+        transfer.stop();
+        intake.stop();
+    }
+
     public LoopTimer loopTimer() {
         return loopTimer;
     }

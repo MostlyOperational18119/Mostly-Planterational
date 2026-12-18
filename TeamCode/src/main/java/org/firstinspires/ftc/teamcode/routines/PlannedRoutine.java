@@ -56,6 +56,18 @@ public final class PlannedRoutine {
     /** Limit sideways momentum before the roller enters the tape lane. */
     private static final double LINE_STRAFE_IN_PER_S = 8;
 
+    /** The turn before the back-wall line is done once this close to its stage pose. */
+    public static double STAGE_TOLERANCE_IN = 3;
+    public static double STAGE_HEADING_DEG = 5;
+
+    /** The strafe into the lane ends this close to it; the sweep corrects what is left. */
+    public static double LINE_SLIDE_TOLERANCE_IN = 0.75;
+    /** Added to the strafe's timeout, for the start and stop. */
+    private static final double DRIVE_OVERHEAD_SLIDE_MS = 500;
+
+    /** The back-wall line is skipped only if the robot faces this far off it, degrees. */
+    public static double LINE_HEADING_GATE_DEG = 20;
+
     /** Stop the back-wall sweep on first entry, without settling against the corner. */
     public static double LINE_STOP_TOLERANCE_IN = 0.65;
 
@@ -222,37 +234,42 @@ public final class PlannedRoutine {
         }
     }
 
+    /**
+     * The back-wall line: turn to face along it clear of the wall ({@code stage}), then, with
+     * the intake already running, strafe slowly into the lane and sweep. Only a heading badly
+     * off skips it ({@link #LINE_HEADING_GATE_DEG}): a lane missed by an inch or two is put
+     * right by the sweep, which drives along the lane line. Gating on 1.5 in skipped the
+     * pickup on the robot whenever the slow last strafe came in short.
+     */
     static Command linePickup(Robot r, Router.Route route, FieldMap.Pickup pickup, double timeoutMs,
                                 Consumer<String> report, Runnable onMiss) {
         Pose from = route.points.get(0);
-        // Finish the turn outside the swept corner radius. Only a square robot
-        // may make the short, speed-limited strafe into roller range.
         Pose lane = pickup.from;
         Pose stage = route.points.get(route.points.size() - 1);
         Command turn = Planner.stageLineTurn(from, pickup)
                 ? lineApproach(r, from, stage) : r.drive.follow(path(route));
-        Command entry = Groups.deadline(Commands.waitUntil(() -> aligned(r.drive.pose(), stage)), turn);
+        Command entry = Timeouts.limit(Groups.deadline(
+                Commands.waitUntil(() -> turned(r.drive.pose(), stage, lane)), turn), timeoutMs);
+        Command slide = Commands.instant(() -> {});
         if (stage.distance(lane) > 0.01) {
-            Path slide = Paths.line(stage, lane).constant(lane)
+            Path path = Paths.line(stage, lane).constant(lane)
                     .with(Constants.foresightConfig.maxVelocityConstraint.at(LINE_STRAFE_IN_PER_S));
-            // Limit pushing against a wall if the localizer overstates clearance.
+            // Bounded: a localizer that overstates clearance would otherwise push into the wall.
             double slideMs = 1000 * stage.distance(lane) / LINE_STRAFE_IN_PER_S;
-            entry = Groups.sequential(entry, Timeouts.limit(
-                    r.drive.followUntilNear(slide, lane, 0, end -> {}), 2 * slideMs));
+            slide = Timeouts.limit(r.drive.followUntilNear(path, lane, LINE_SLIDE_TOLERANCE_IN,
+                    end -> {}), 2 * slideMs + DRIVE_OVERHEAD_SLIDE_MS);
         }
-        // Hand off on the first usable pose even if Foresight is still correcting.
-        entry = Groups.race(Commands.waitUntil(() -> aligned(r.drive.pose(), lane)), entry);
-        return Groups.sequential(
-                Timeouts.limit(entry, timeoutMs),
-                Commands.conditional(() -> aligned(r.drive.pose(), pickup.from),
-                        collect(r, pickup, report, onMiss, () -> {}),
+        Command run = collect(r, pickup, slide, report, onMiss, () -> {});
+        return Groups.sequential(entry,
+                Commands.conditional(() -> near(r.drive.pose(), stage, Double.POSITIVE_INFINITY,
+                                LINE_HEADING_GATE_DEG), run,
                         Commands.instant(() -> {
                             onMiss.run();
                             Pose pose = r.drive.pose();
-                            report.accept(String.format("Back-wall line: alignment missed, skipping pickup"
+                            report.accept(String.format("Back-wall line: not facing the lane, skipping"
                                             + " (dx %+.2f in, dy %+.2f in, heading %+.1f deg)",
-                                    pose.x() - pickup.from.x(), pose.y() - pickup.from.y(),
-                                    Math.toDegrees(Angle.normalizeSigned(pose.heading() - pickup.from.heading()))));
+                                    pose.x() - lane.x(), pose.y() - lane.y(),
+                                    Math.toDegrees(Angle.normalizeSigned(pose.heading() - lane.heading()))));
                         })));
     }
 
@@ -265,8 +282,25 @@ public final class PlannedRoutine {
     }
 
     private static boolean aligned(Pose pose, Pose lane) {
-        return pose.distance(lane) <= 1.5
-                && Math.abs(Angle.normalizeSigned(pose.heading() - lane.heading())) <= Math.toRadians(5);
+        return near(pose, lane, 1.5, 5);
+    }
+
+    /**
+     * The turn before the line is done: facing along it, within {@link #STAGE_TOLERANCE_IN} of
+     * the stretch from {@code stage} to {@code lane}. Nearer the wall than the stage counts: the
+     * robot is past the turn, not short of it.
+     */
+    private static boolean turned(Pose pose, Pose stage, Pose lane) {
+        double dx = lane.x() - stage.x(), dy = lane.y() - stage.y(), len2 = dx * dx + dy * dy;
+        double t = len2 < 1e-9 ? 0 : Math.max(0, Math.min(1,
+                ((pose.x() - stage.x()) * dx + (pose.y() - stage.y()) * dy) / len2));
+        Pose closest = new Pose(stage.x() + t * dx, stage.y() + t * dy, stage.heading());
+        return near(pose, closest, STAGE_TOLERANCE_IN, STAGE_HEADING_DEG);
+    }
+
+    private static boolean near(Pose pose, Pose goal, double inches, double degrees) {
+        return pose.distance(goal) <= inches && Math.abs(Angle.normalizeSigned(
+                pose.heading() - goal.heading())) <= Math.toRadians(degrees);
     }
 
     /** Run the pickup leg and keep the intake running through the dwell. */
@@ -276,6 +310,12 @@ public final class PlannedRoutine {
 
     private static Command collect(Robot r, FieldMap.Pickup pickup, Consumer<String> report,
                                    Runnable onMiss, Runnable onBlocked) {
+        return collect(r, pickup, Commands.instant(() -> {}), report, onMiss, onBlocked);
+    }
+
+    /** {@code leadIn} runs with the intake already on, before the sweep. */
+    private static Command collect(Robot r, FieldMap.Pickup pickup, Command leadIn,
+                                   Consumer<String> report, Runnable onMiss, Runnable onBlocked) {
         Path along = Paths.line(pickup.from, pickup.to).constant(pickup.from)
                 .with(Constants.foresightConfig.maxVelocityConstraint.at(pickup.speedInPerS));
         double tolerance = pickup.flower ? FLOWER_STOP_TOLERANCE_IN : LINE_STOP_TOLERANCE_IN;
@@ -283,7 +323,11 @@ public final class PlannedRoutine {
             double error = r.drive.pose().distance(pickup.to);
             String reason = end != EndCondition.NATURALLY ? "timeout"
                     : error <= tolerance ? "in range" : "follower ended";
-            if (error > tolerance) onMiss.run();
+            // The line counts once most of it was swept: nothing counts the pieces, and a
+            // sweep stopped by the corner short of the end has still taken them.
+            boolean missed = pickup.flower ? error > tolerance
+                    : error > 0.5 * pickup.from.distance(pickup.to);
+            if (missed) onMiss.run();
             report.accept(String.format("%s: %s, %.1f in left", pickup.name, reason, error));
         });
         // Bound each flower leg separately. Never spend the dwell and retreat budget pushing in.
@@ -291,7 +335,8 @@ public final class PlannedRoutine {
                 ? pickup.from.distance(pickup.to) / pickup.speedInPerS * 1000 + Planner.DRIVE_OVERHEAD_MS
                 : Planner.collectMs(pickup) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS;
         Command intake = Groups.deadline(
-                Groups.sequential(Timeouts.limit(sweep, timeout), Commands.waitMs(Planner.dwellMs(pickup))),
+                Groups.sequential(leadIn, Timeouts.limit(sweep, timeout),
+                        Commands.waitMs(Planner.dwellMs(pickup))),
                 r.intake.collect());
         if (!pickup.flower) return Groups.sequential(r.intake.rampUp(), r.intake.setForPollen(),
                 intake, r.intake.setWall());

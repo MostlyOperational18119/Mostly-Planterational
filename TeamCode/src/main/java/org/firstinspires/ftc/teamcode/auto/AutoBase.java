@@ -98,7 +98,10 @@ public abstract class AutoBase extends LinearOpMode {
 
         while (opModeIsActive()) {
             robot.cycle();
-            if (endNanos == 0 && !routine.isScheduled()) endNanos = System.nanoTime();
+            if (endNanos == 0 && !routine.isScheduled()) {
+                endNanos = System.nanoTime();
+                robot.stopMechanisms();     // parked: nothing left to shoot, save the battery
+            }
         }
 
         Scheduler.reset();

@@ -49,9 +49,12 @@ Where to place the robot for each start, drawn to scale:
    carry pollen into TeleOp. It checks the clock again after intake and shoots if time permits.
    - From either start, after shooting at the audience spot, check that the robot moves
      clear of the wall, turns in place, then strafes into the pickup lane. The turn target
-     is about 15.5 in from the wall. If the status says `alignment missed`, the planner
-     skipped the sweep and reserved the rest of auto for parking. Capture the drive pose
-     and the turn on video if the robot still touches the wall.
+     is about 15.5 in from the wall. The intake starts as soon as the turn is done (within
+     5° and 3 in of the strafe), and keeps running through the strafe and the sweep. A
+     strafe that comes in short no longer skips the pickup; the sweep corrects it. Only
+     `not facing the lane` (heading more than 20° off) skips it, and the message gives
+     dx, dy and heading. Capture the drive pose and the turn on video if the robot still
+     touches the wall.
    - After the back-wall sweep, the next plan shows `Back-wall line` and the estimated
      distance to the endpoint. Expect `in range` within 1.5 in, then 0.5 s of intake with
      the drive stopped. `timeout` means the routine cut the drive short. `follower ended`
@@ -59,7 +62,11 @@ Where to place the robot for each start, drawn to scale:
      status and note whether the intake reached the last piece. The sweep now runs parallel
      to the wall with the robot centre 10 in out.
    - `ShootingRoutines.PRELOAD_FEED_MS` (5000) and `FIELD_FEED_MS` (6500): how long feeding
-     3 or 4 pollen really takes. The feed always runs for the whole time, so too long wastes it.
+     3 or 4 pollen really takes. The feed now ends early once the CELL shot at reads down
+     for `TIP_CONFIRM_MS` (300), after at least `FEED_MIN_MS` (800). If the HIVE doesn't
+     tip, it still runs the whole time, so too long wastes it.
+   - When the routine ends, the flywheel, transfer and intake stop (`Robot.stopMechanisms`),
+     idles included, for every auto on `AutoBase`.
    - `Planner.DRIVE_IN_PER_S` (30): the average speed over a route, starts and stops included.
    - `Planner.AIM_ALLOWANCE_MS` (1500): aiming, ranging and spin-up before a feed.
 3. **Check the field positions** (`FieldMap`, Panels-editable). They come from the manual's

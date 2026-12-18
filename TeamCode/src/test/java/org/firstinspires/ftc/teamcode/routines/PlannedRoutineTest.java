@@ -64,7 +64,7 @@ public class PlannedRoutineTest {
             return !pickup.isScheduled();
         }, 1000));
         assertTrue(missed[0]);
-        assertTrue(reports.get(0).contains("alignment missed"));
+        assertTrue(reports.get(0).contains("not facing the lane"));
         assertTrue(reports.get(0).contains("heading"));
         sim.cycles(2);
         assertFalse(sim.drivetrain.isCommandingMotion());
@@ -90,23 +90,28 @@ public class PlannedRoutineTest {
     }
 
     @Test
-    public void blockedFinalStrafeStopsBeforeTheOverallTimeout() {
+    public void blockedFinalStrafeStillSweepsTheLine() {
+        // On the robot the slow strafe into the lane came in short, and the old 1.5 in gate
+        // skipped the pickup and parked. Now a strafe that never arrives gives up on its own
+        // bound and the sweep runs anyway, intake on, without counting it as missed.
         FieldMap.Pickup line = FieldMap.pickups().get(0);
         Pose shot = FieldMap.shotSpots().get(0).pose;
         SimRobot sim = new SimRobot(shot);
-        List<String> reports = new ArrayList<>();
+        boolean[] missed = {false};
         Command pickup = PlannedRoutine.linePickup(sim.robot, Router.route(shot, line.approach()), line,
-                4000, reports::add, () -> {});
+                4000, r -> {}, () -> missed[0] = true);
         pickup.schedule();
+        long[] intakeOn = {0};
         assertTrue(sim.cycleUntil(() -> {
             sim.localizer.setPose(line.approach());
             sim.drivetrain.stop();
-            assertEquals(0, sim.intakeMotor.power(), 0);
-            return !pickup.isScheduled();
-        }, 2000));
-        assertTrue(reports.get(0).contains("alignment missed"));
-        sim.cycles(2);
-        assertFalse(sim.drivetrain.isCommandingMotion());
+            if (intakeOn[0] == 0 && sim.intakeMotor.power() > 0) intakeOn[0] = System.nanoTime();
+            // Pinned at the stage, the sweep's follower still commands motion along the line.
+            return intakeOn[0] != 0 && System.nanoTime() - intakeOn[0] > 2_500_000_000L;
+        }, 5000));
+        assertTrue(sim.intakeMotor.power() > 0);
+        assertFalse(missed[0]);
+        pickup.cancel();
     }
 
     @Test
@@ -126,9 +131,10 @@ public class PlannedRoutineTest {
             return sim.intakeMotor.power() > 0 || !pickup.isScheduled();
         }, 4500));
         assertTrue(reports.toString(), sim.intakeMotor.power() > 0);
-        assertTrue(sim.pose().distance(line.from) <= 1.5);
+        // The intake starts at the end of the turn, before the strafe into the lane.
+        assertTrue(sim.pose().x() <= line.approach().x() + PlannedRoutine.STAGE_TOLERANCE_IN);
         assertEquals(Math.PI / 2, sim.pose().heading(), Math.toRadians(5));
-        assertTrue(sim.cycleUntil(() -> sim.pose().y() > line.from.y() + 5, 1500));
+        assertTrue(sim.cycleUntil(() -> sim.pose().y() > line.from.y() + 5, 3000));
         assertTrue(sim.intakeMotor.power() > 0);
         pickup.cancel();
     }
