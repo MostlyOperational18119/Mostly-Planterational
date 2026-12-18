@@ -589,8 +589,8 @@ public final class ShootingRoutines {
     }
 
     /**
-     * Finishes once the CELL that was up when it started has read down (its partner up) for
-     * {@link #TIP_CONFIRM_MS} without a break, and at least {@link #FEED_MIN_MS} have passed.
+     * Finishes once the CELL that was up when it started has read down (its partner up) and
+     * not up again for {@link #TIP_CONFIRM_MS}, frames with no fix included, and at least {@link #FEED_MIN_MS} have passed.
      * Ends an autonomous feed early: once the HIVE has tipped, pollen still going in lands in
      * a CELL that no longer scores, and the full feed time sat the robot still for seconds.
      * Never finishes if no CELL was seen up at the start; the feed's own timeout ends it then.
@@ -607,10 +607,14 @@ public final class ShootingRoutines {
                 .setDone(() -> {
                     long now = System.nanoTime();
                     Cell up = r.vision.upCell(alliance);
-                    if (target[0] == null || up != target[0].partner()) {
+                    // Only the target reading up again restarts the count. A frame with no fix
+                    // does not: the HIVE moving, and the robot turning to follow the aim, both
+                    // cost frames just as it tips.
+                    if (target[0] == null || up == target[0]) {
                         since[0] = -1;
                         return false;
                     }
+                    if (up == null && since[0] < 0) return false;   // no evidence yet
                     if (since[0] < 0) since[0] = now;
                     return now - since[0] >= TIP_CONFIRM_MS * 1e6
                             && now - start[0] >= FEED_MIN_MS * 1e6;

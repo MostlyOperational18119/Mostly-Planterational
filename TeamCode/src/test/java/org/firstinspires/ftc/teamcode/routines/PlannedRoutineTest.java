@@ -140,6 +140,26 @@ public class PlannedRoutineTest {
     }
 
     @Test
+    public void theTapeSweepMovesAChassisWithStaticFriction() {
+        // On the robot the speed-capped Pedro strafe and sweep asked for less power than the
+        // chassis needs to start moving, and it crept and twitched short of the pollen.
+        FieldMap.Pickup line = FieldMap.pickups().get(0);
+        SimRobot sim = new SimRobot(line.approach());
+        sim.drivetrain.staticForward = 0.1;
+        sim.drivetrain.staticStrafe = 0.2;
+        List<String> reports = new ArrayList<>();
+        boolean[] missed = {false};
+        Command sweep = PlannedRoutine.lineSweep(sim.robot, line, reports::add, () -> missed[0] = true);
+        sweep.schedule();
+        assertTrue(sim.cycleUntil(() -> !reports.isEmpty(), 6000));
+        assertTrue(reports.toString(), reports.get(0).contains("in range"));
+        assertFalse(missed[0]);
+        assertTrue("never reached the lane at " + sim.pose(),
+                Math.abs(sim.pose().x() - line.from.x()) < 1.5);
+        sweep.cancel();
+    }
+
+    @Test
     public void lineApproachTurnsClearOfTheWallBeforeMovingIntoTheLane() {
         FieldMap.Pickup line = FieldMap.pickups().get(0);
         Pose shot = FieldMap.shotSpots().get(0).pose;
@@ -155,8 +175,8 @@ public class PlannedRoutineTest {
             }
             return !approach.isScheduled();
         }, 4000));
-        assertEquals(0, sim.pose().distance(line.from), 1.1);
-        assertEquals(Math.PI / 2, sim.pose().heading(), Math.toRadians(3));
+        assertEquals(0, sim.pose().distance(line.from), PlannedRoutine.REACH_TOLERANCE_IN + 0.1);
+        assertEquals(Math.PI / 2, sim.pose().heading(), Math.toRadians(PlannedRoutine.REACH_HEADING_DEG));
     }
 
     @Test

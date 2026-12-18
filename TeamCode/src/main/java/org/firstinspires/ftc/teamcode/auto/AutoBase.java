@@ -100,7 +100,10 @@ public abstract class AutoBase extends LinearOpMode {
             robot.cycle();
             if (endNanos == 0 && !routine.isScheduled()) {
                 endNanos = System.nanoTime();
-                robot.stopMechanisms();     // parked: nothing left to shoot, save the battery
+                // Parked: nothing left to shoot, save the battery. The drive stops too: holding
+                // the last inch with Foresight's weak small-error gains twitched in place.
+                robot.stopMechanisms();
+                robot.drive.stop();
             }
         }
 

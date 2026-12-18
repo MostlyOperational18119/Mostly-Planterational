@@ -50,7 +50,12 @@ Where to place the robot for each start, drawn to scale:
    - From either start, after shooting at the audience spot, check that the robot moves
      clear of the wall, turns in place, then strafes into the pickup lane. The turn target
      is about 15.5 in from the wall. The intake starts as soon as the turn is done (within
-     5° and 3 in of the strafe), and keeps running through the strafe and the sweep. A
+     5° and 3 in of the strafe), and keeps running through the strafe and the sweep.
+     The strafe and sweep run on direct motor power (`PlannedRoutine.LINE_SLIDE_POWER`
+     0.35, `LINE_SWEEP_POWER` 0.3), not Pedro paths: Foresight's tuning has no
+     static-friction term, so its speed-capped paths asked for ~0.12 power and the chassis
+     barely moved. If the sweep is too fast for the intake, or too slow to move, tune
+     `LINE_SWEEP_POWER` in Panels. A
      strafe that comes in short no longer skips the pickup; the sweep corrects it. Only
      `not facing the lane` (heading more than 20° off) skips it, and the message gives
      dx, dy and heading. Capture the drive pose and the turn on video if the robot still

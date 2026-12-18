@@ -22,6 +22,14 @@ public final class SimDrivetrain implements Drivetrain {
     /** rad/s at full power. */
     public static final double MAX_TURN_RATE = 2 * Math.PI;
 
+    /**
+     * Static friction, as the power below which the robot does not move that way at all; 0
+     * (the default) for none. Above it, speed is what the power left over gives. A real
+     * mecanum chassis needs more to strafe than to drive forward. Set in a test to catch
+     * motion planned at powers too small to start the robot moving.
+     */
+    public double staticForward, staticStrafe;
+
     private double forward, strafe, turn;
     private boolean manual;
 
@@ -84,10 +92,15 @@ public final class SimDrivetrain implements Drivetrain {
     // --- for SimLocalizer and assertions; robot frame ---
 
     /** Forward speed, in/s. */
-    public double vx() { return forward * MAX_SPEED; }
+    public double vx() { return friction(forward, staticForward) * MAX_SPEED; }
 
     /** Leftward speed, in/s. */
-    public double vy() { return strafe * MAX_SPEED; }
+    public double vy() { return friction(strafe, staticStrafe) * MAX_SPEED; }
+
+    private static double friction(double power, double threshold) {
+        double m = Math.abs(power);
+        return m <= threshold ? 0 : Math.signum(power) * (m - threshold) / (1 - threshold);
+    }
 
     /** Turn rate, rad/s, CCW positive. */
     public double omega() { return turn * MAX_TURN_RATE; }

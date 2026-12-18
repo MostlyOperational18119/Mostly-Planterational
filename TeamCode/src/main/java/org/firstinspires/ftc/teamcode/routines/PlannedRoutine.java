@@ -62,8 +62,26 @@ public final class PlannedRoutine {
 
     /** The strafe into the lane ends this close to it; the sweep corrects what is left. */
     public static double LINE_SLIDE_TOLERANCE_IN = 0.75;
-    /** Added to the strafe's timeout, for the start and stop. */
-    private static final double DRIVE_OVERHEAD_SLIDE_MS = 500;
+    /** Strafe power into the lane: above what the chassis needs to start strafing. */
+    public static double LINE_SLIDE_POWER = 0.35;
+    /** The strafe gives up after this long: against the wall, the lane is as close as it gets. */
+    public static double LINE_SLIDE_TIMEOUT_MS = 1200;
+    /** Forward power along the line while collecting. <b>Tune on the robot</b> for the intake. */
+    public static double LINE_SWEEP_POWER = 0.3;
+    /** While sweeping: power per inch off the lane line, and its cap. */
+    public static double LINE_CROSS_KP = 0.08;
+    public static double LINE_CROSS_MAX = 0.2;
+    /** While on direct power: turn power per radian of heading error, and its cap. */
+    public static double LINE_HEADING_KP = 1.0;
+    public static double LINE_TURN_MAX = 0.3;
+
+    /** {@link #reach}: close enough to move on. */
+    public static double REACH_TOLERANCE_IN = 2;
+    public static double REACH_HEADING_DEG = 4;
+    public static double REACH_TIMEOUT_MS = 1500;
+
+    /** Park is done this close to the park pose. */
+    public static double PARK_TOLERANCE_IN = 2;
 
     /** The back-wall line is skipped only if the robot faces this far off it, degrees. */
     public static double LINE_HEADING_GATE_DEG = 20;
@@ -230,7 +248,11 @@ public final class PlannedRoutine {
                             pickupResult = "\n" + pickup.name + ": alignment missed, skipping pickup";
                         })));
             default:
-                return drive;
+                // Parked once in the zone and close: holding for the last inch made the robot
+                // twitch at the end. The routine then stops the drive (AutoBase).
+                return Timeouts.limit(r.drive.followUntilNear(path(p.route), p.goal,
+                        PARK_TOLERANCE_IN, end -> {}),
+                        Planner.driveMs(p.route) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS);
         }
     }
 
@@ -250,16 +272,7 @@ public final class PlannedRoutine {
                 ? lineApproach(r, from, stage) : r.drive.follow(path(route));
         Command entry = Timeouts.limit(Groups.deadline(
                 Commands.waitUntil(() -> turned(r.drive.pose(), stage, lane)), turn), timeoutMs);
-        Command slide = Commands.instant(() -> {});
-        if (stage.distance(lane) > 0.01) {
-            Path path = Paths.line(stage, lane).constant(lane)
-                    .with(Constants.foresightConfig.maxVelocityConstraint.at(LINE_STRAFE_IN_PER_S));
-            // Bounded: a localizer that overstates clearance would otherwise push into the wall.
-            double slideMs = 1000 * stage.distance(lane) / LINE_STRAFE_IN_PER_S;
-            slide = Timeouts.limit(r.drive.followUntilNear(path, lane, LINE_SLIDE_TOLERANCE_IN,
-                    end -> {}), 2 * slideMs + DRIVE_OVERHEAD_SLIDE_MS);
-        }
-        Command run = collect(r, pickup, slide, report, onMiss, () -> {});
+        Command run = lineSweep(r, pickup, report, onMiss);
         return Groups.sequential(entry,
                 Commands.conditional(() -> near(r.drive.pose(), stage, Double.POSITIVE_INFINITY,
                                 LINE_HEADING_GATE_DEG), run,
@@ -273,12 +286,94 @@ public final class PlannedRoutine {
                         })));
     }
 
+    /**
+     * The back-wall line on direct motor power, intake running: strafe into the lane, then
+     * drive along it, holding the heading and the lane line. Not a Pedro path: the robot's
+     * Foresight has no static-friction term, so a speed-capped path asks for less power than
+     * the chassis needs to move (8 in/s is ~0.12) and it crept and twitched.
+     */
+    static Command lineSweep(Robot r, FieldMap.Pickup pickup, Consumer<String> report,
+                             Runnable onMiss) {
+        Pose lane = pickup.from, end = pickup.to;
+        double len = lane.distance(end);
+        double ax = (end.x() - lane.x()) / len, ay = (end.y() - lane.y()) / len;   // along
+        // How far off the lane line, + to the left of the direction along it.
+        java.util.function.DoubleSupplier cross = () -> {
+            Pose p = r.drive.pose();
+            return -(p.x() - lane.x()) * ay + (p.y() - lane.y()) * ax;
+        };
+        java.util.function.DoubleSupplier along = () -> {
+            Pose p = r.drive.pose();
+            return (p.x() - lane.x()) * ax + (p.y() - lane.y()) * ay;
+        };
+        // Field-frame (along, cross) powers into Pedro's robot frame (forward, left).
+        Command slide = Groups.race(
+                Commands.waitUntil(() -> Math.abs(cross.getAsDouble()) <= LINE_SLIDE_TOLERANCE_IN),
+                Timeouts.command(LINE_SLIDE_TIMEOUT_MS),
+                openLoop(r, () -> 0, () -> -Math.signum(cross.getAsDouble()) * LINE_SLIDE_POWER,
+                        ax, ay, lane.heading()));
+        Command sweep = Groups.race(
+                Commands.waitUntil(() -> len - along.getAsDouble() <= LINE_STOP_TOLERANCE_IN),
+                Timeouts.command(Planner.collectMs(pickup) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS),
+                openLoop(r, () -> LINE_SWEEP_POWER,
+                        () -> clamp(-LINE_CROSS_KP * cross.getAsDouble(), LINE_CROSS_MAX),
+                        ax, ay, lane.heading()));
+        Command reportEnd = Commands.instant(() -> {
+            double left = len - along.getAsDouble();
+            if (left > 0.5 * len) onMiss.run();
+            report.accept(String.format("%s: %s, %.1f in left, %.1f in off the lane", pickup.name,
+                    left <= LINE_STOP_TOLERANCE_IN ? "in range" : "timeout", left,
+                    cross.getAsDouble()));
+        });
+        return Groups.sequential(r.intake.rampUp(), r.intake.setForPollen(),
+                Groups.deadline(Groups.sequential(slide, sweep, reportEnd,
+                        Commands.waitMs(Planner.dwellMs(pickup))), r.intake.collect()),
+                r.intake.setWall());
+    }
+
+    /**
+     * Robot-centric power from field-frame components {@code alongPower} (along (ax, ay)) and
+     * {@code crossPower} (90 deg left of it), turning to hold {@code heading}.
+     */
+    private static Command openLoop(Robot r, java.util.function.DoubleSupplier alongPower,
+                                    java.util.function.DoubleSupplier crossPower,
+                                    double ax, double ay, double heading) {
+        return r.drive.teleopDrive(
+                () -> toRobot(r, alongPower.getAsDouble(), crossPower.getAsDouble(), ax, ay)[0],
+                () -> toRobot(r, alongPower.getAsDouble(), crossPower.getAsDouble(), ax, ay)[1],
+                () -> clamp(LINE_HEADING_KP * Angle.normalizeSigned(heading - r.drive.pose().heading()),
+                        LINE_TURN_MAX),
+                true);
+    }
+
+    /** {forward, left} robot powers for field-frame along/cross powers. */
+    private static double[] toRobot(Robot r, double alongP, double crossP, double ax, double ay) {
+        double vx = alongP * ax - crossP * ay, vy = alongP * ay + crossP * ax;
+        double h = r.drive.pose().heading();
+        return new double[]{vx * Math.cos(h) + vy * Math.sin(h), -vx * Math.sin(h) + vy * Math.cos(h)};
+    }
+
+    private static double clamp(double v, double max) {
+        return Math.max(-max, Math.min(max, v));
+    }
+
     /** Hold the shot heading until clear, turn in place, then strafe square to the lane. */
     static Command lineApproach(Robot r, Pose from, Pose lane) {
         double turnX = Math.max(lane.x(), FieldMap.robotRadius() + FieldMap.CLEARANCE_IN + 3);
         Pose turn = new Pose(turnX, lane.y(), lane.heading());
-        return Groups.sequential(r.drive.hold(turn.withHeading(from.heading())),
-                r.drive.hold(turn), r.drive.hold(lane));
+        return Groups.sequential(reach(r, turn.withHeading(from.heading())),
+                reach(r, turn), reach(r, lane));
+    }
+
+    /**
+     * Drives to and holds {@code goal} until within {@link #REACH_TOLERANCE_IN} and
+     * {@link #REACH_HEADING_DEG}, at most {@link #REACH_TIMEOUT_MS}. Not {@code Drive.hold}'s
+     * 1 in and 2 deg: on the robot Foresight's small-error gains are weak, and settling that
+     * far sat the robot still for seconds after the shot.
+     */
+    static Command reach(Robot r, Pose goal) {
+        return Timeouts.limit(Groups.deadline(Commands.waitUntil(() -> near(r.drive.pose(), goal,
+                REACH_TOLERANCE_IN, REACH_HEADING_DEG)), r.drive.hold(goal)), REACH_TIMEOUT_MS);
     }
 
     private static boolean aligned(Pose pose, Pose lane) {
