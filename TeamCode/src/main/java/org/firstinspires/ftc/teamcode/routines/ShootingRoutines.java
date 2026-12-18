@@ -86,6 +86,26 @@ public final class ShootingRoutines {
     public static double FEED_MIN_MS = 800;
 
     /**
+     * An autonomous feed also ends once the flywheel goes quiet (see {@link #shotsDone}): each
+     * pollen through it pulls its speed this far below target, rpm. <b>Unmeasured</b>: watch
+     * the outtake rpm on Panels during a shot; set it well inside the dip, well outside the
+     * noise at speed (the at-speed tolerance is 100).
+     */
+    public static double SHOT_DIP_RPM = 150;
+
+    /**
+     * ...and it ends this long after the last dip recovered, ms. Longer than the gap between
+     * two pollen in one feed, or it leaves with pollen still in the robot.
+     */
+    public static double SHOT_QUIET_MS = 700;
+
+    /**
+     * Why the last autonomous feed ended, and after how long, e.g.
+     * {@code "HIVE tipped, 1.4 s, 3 dips"}, for the status line. Empty until one ends.
+     */
+    public static volatile String lastFeed = "";
+
+    /**
      * How long {@link #rangeAndShoot} drives and aims before feeding anyway. Longer than
      * {@link #AIM_TIMEOUT_MS}, which only turns: this also closes the range from the start.
      */
@@ -575,9 +595,7 @@ public final class ShootingRoutines {
                         Timeouts.limit(Commands.waitUntil(() -> autoReadyToShoot(r, alliance)),
                                 RANGE_TIMEOUT_MS),
                         Commands.waitMs(settleMs),
-                        Groups.race(
-                                Timeouts.limit(feed(r, AUTO_INTAKE_POWER), feedMs),
-                                hiveTipped(r, alliance))
+                        feedUntilDone(r, alliance, feedMs)
                 ),
                 r.outtake.spinFor(() -> r.shotDistance(alliance)),
                 r.drive.aimedTeleopDrive(() -> {
@@ -586,6 +604,66 @@ public final class ShootingRoutines {
                     return Double.isNaN(f) ? 0 : Math.max(0, f);   // forward only, never back
                 }, () -> 0, () -> 0, aimError)
         );
+    }
+
+    /**
+     * The autonomous feed: ends at {@code feedMs}, once the HIVE tips ({@link #hiveTipped}) or
+     * once the flywheel has gone quiet after its shots ({@link #shotsDone}), whichever is
+     * first, and records which in {@link #lastFeed}. The HIVE need not tip — a CELL can hold
+     * the pollen without outweighing the other — so the flywheel is the end that does not
+     * depend on it, or on vision.
+     */
+    static Command feedUntilDone(Robot r, Alliance alliance, double feedMs) {
+        long[] start = {0};
+        int[] dips = {0};
+        String[] why = {null};
+        return Groups.sequential(
+                Commands.instant(() -> {
+                    start[0] = System.nanoTime();
+                    why[0] = null;
+                    dips[0] = 0;
+                }),
+                Groups.race(
+                        Timeouts.limit(feed(r, AUTO_INTAKE_POWER), feedMs),
+                        Groups.sequential(hiveTipped(r, alliance),
+                                Commands.instant(() -> why[0] = "HIVE tipped")),
+                        Groups.sequential(shotsDone(r, dips),
+                                Commands.instant(() -> why[0] = "flywheel quiet"))),
+                Commands.instant(() -> lastFeed = String.format("%s, %.1f s, %d dips",
+                        why[0] != null ? why[0] : "feed cap",
+                        (System.nanoTime() - start[0]) / 1e9, dips[0])));
+    }
+
+    /**
+     * Finishes {@link #SHOT_QUIET_MS} after the flywheel's last dip of {@link #SHOT_DIP_RPM}
+     * below target has recovered (above half of that), once there has been one. Only counts
+     * with the transfer feeding: before the gate opens, the flywheel is still settling. Never
+     * finishes without a dip — open loop there is no target to dip below — so the feed's own
+     * timeout ends it then. {@code dips[0]} counts them, for {@link #lastFeed}.
+     */
+    static Command shotsDone(Robot r, int[] dips) {
+        boolean[] inDip = {false};
+        long[] recovered = {-1};
+        return Command.build()
+                .setStart(() -> {
+                    inDip[0] = false;
+                    recovered[0] = -1;
+                })
+                .setDone(() -> {
+                    double target = r.outtake.targetRpm();
+                    if (!r.transfer.running() || !(target > 0)) return false;
+                    long now = System.nanoTime();
+                    double below = target - r.outtake.rpm();
+                    if (!inDip[0] && below > SHOT_DIP_RPM) {
+                        inDip[0] = true;
+                        dips[0]++;
+                    } else if (inDip[0] && below < SHOT_DIP_RPM / 2) {
+                        inDip[0] = false;
+                        recovered[0] = now;
+                    }
+                    return !inDip[0] && recovered[0] >= 0
+                            && now - recovered[0] >= SHOT_QUIET_MS * 1e6;
+                });
     }
 
     /**

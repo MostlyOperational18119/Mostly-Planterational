@@ -69,7 +69,9 @@ Where to place the robot for each start, drawn to scale:
    - `ShootingRoutines.PRELOAD_FEED_MS` (5000) and `FIELD_FEED_MS` (6500): how long feeding
      3 or 4 pollen really takes. The feed now ends early once the CELL shot at reads down
      for `TIP_CONFIRM_MS` (300), after at least `FEED_MIN_MS` (800). If the HIVE doesn't
-     tip, it still runs the whole time, so too long wastes it.
+     tip, it also ends `SHOT_QUIET_MS` (700) after the flywheel's last dip of
+     `SHOT_DIP_RPM` (150, unmeasured: check the dip on Panels). The status line shows
+     `shot: <why>, <s>, <n> dips` — why is HIVE tipped, flywheel quiet or feed cap.
    - When the routine ends, the flywheel, transfer and intake stop (`Robot.stopMechanisms`),
      idles included, for every auto on `AutoBase`.
    - `Planner.DRIVE_IN_PER_S` (30): the average speed over a route, starts and stops included.

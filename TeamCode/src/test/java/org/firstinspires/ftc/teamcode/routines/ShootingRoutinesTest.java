@@ -525,6 +525,44 @@ public class ShootingRoutinesTest {
     }
 
     @Test
+    public void anAutoFeedEndsOnceTheFlywheelGoesQuietWithoutATip() {
+        // On the robot the robot sat ~3 s after each launch: the HIVE did not tip (or vision
+        // missed it), so the feed ran its cap. Three dips, then quiet, with the CELL still up.
+        Outtake.TARGET_RPM = 3000;
+        sim.camera.online = true;
+        double d = RangeController.SHOT_DISTANCE_IN;
+        Command routine = ShootingRoutines.rangeAndShoot(sim.robot, Alliance.RED, 5000);
+        setRpm(3000);
+        see(d, 0);
+        sim.cycle();
+        routine.schedule();
+
+        long fedAt = 0, lastShot = 0, deadline = System.nanoTime() + 6_000_000_000L;
+        while (routine.isScheduled() && System.nanoTime() < deadline) {
+            see(d, 0);
+            long now = System.nanoTime();
+            if (fedAt == 0 && sim.robot.transfer.running()) fedAt = now;
+            double t = fedAt == 0 ? -1 : (now - fedAt) / 1e6;
+            boolean dip = t >= 0 && t < 1200 && t % 400 < 150;    // 3 shots, 400 ms apart
+            setRpm(dip ? 2700 : 3000);
+            if (dip) lastShot = now;
+            sim.cycle();
+        }
+        assertTrue("never fed", fedAt != 0);
+        assertFalse("feed ran its full time", routine.isScheduled());
+        double afterMs = (System.nanoTime() - lastShot) / 1e6;
+        assertTrue("ended " + afterMs + " ms after the last shot",
+                afterMs >= ShootingRoutines.SHOT_QUIET_MS - 50
+                        && afterMs < ShootingRoutines.SHOT_QUIET_MS + 400);
+        assertTrue(ShootingRoutines.lastFeed, ShootingRoutines.lastFeed.startsWith("flywheel quiet"));
+        assertTrue(ShootingRoutines.lastFeed, ShootingRoutines.lastFeed.endsWith("3 dips"));
+    }
+
+    private void setRpm(double rpm) {
+        sim.outtakeMotor.setVelocity(rpm / 60.0 * Outtake.TICKS_PER_REV);
+    }
+
+    @Test
     public void afterAutoTheMechanismsStayStopped() {
         sim.cycles(3);
         assertTrue(sim.outtakeMotor.power() > 0);       // the idles, before

@@ -252,12 +252,17 @@ public final class PlannedRoutine {
         switch (p.kind) {
             case SHOOT:
                 return Groups.sequential(drive,
+                        Commands.instant(() -> ShootingRoutines.lastFeed = ""),
                         ShootingRoutines.shootIfUp(r, alliance, Cell.of(alliance, p.spot.cell),
                                 ShootingRoutines.FIELD_SHOOT_SETTLE_MS,
                                 Planner.feedMs(situation.held), will -> {
                                     shot = will;
                                     onDecided.accept(will);
-                                }));
+                                }),
+                        Commands.instant(() -> {
+                            if (!ShootingRoutines.lastFeed.isEmpty())
+                                pickupResult = "\nshot: " + ShootingRoutines.lastFeed;
+                        }));
             case COLLECT:
                 FieldMap.Pickup pickup = p.pickup;
                 Command collect = collect(r, pickup, result -> pickupResult = "\n" + result,
