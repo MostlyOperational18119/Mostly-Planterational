@@ -45,6 +45,9 @@ struct Args {
     label: Option<String>,
     #[arg(long)]
     fail_on_contact: bool,
+    /// Fail after saving if the back-wall sweep did not add any Pollen.
+    #[arg(long)]
+    require_tape_pickup: bool,
     #[arg(long, default_value_t = 290.)]
     damper: f64,
     #[arg(long)]
@@ -53,6 +56,15 @@ struct Args {
     delay_ms: f64,
     #[arg(long, default_value_t = 1.)]
     odom_scale: f64,
+    /// Minimum time between robot cycles, including the JVM exchange.
+    #[arg(long, default_value_t = 5)]
+    loop_ms: u64,
+    /// Delay from sampling to applying the drive command.
+    #[arg(long, default_value_t = 0)]
+    drive_delay_ms: u64,
+    /// Actual minus configured pod positions in inches (forward, left).
+    #[arg(long, num_args = 2, allow_negative_numbers = true, default_values=["0","0"])]
+    pod_error: Vec<f64>,
 }
 #[derive(Default, Clone, Copy)]
 struct Controls {
@@ -116,6 +128,10 @@ fn main() -> Result<()> {
         a.sticks.iter().all(|v| v.abs() <= 1.) && preload <= 4 && (0.0..=4350.).contains(&a.rpm),
         "invalid sticks, preload or RPM"
     );
+    ensure!(
+        !a.require_tape_pickup || auto,
+        "--require-tape-pickup requires auto"
+    );
     ensure!(!a.live || auto, "--live requires auto");
     ensure!(
         !auto || (a.rpm == 0. && a.preload.is_none()),
@@ -125,6 +141,12 @@ fn main() -> Result<()> {
         a.heading
             .is_none_or(|v| v.is_finite() && matches!(name, "live" | "shoot")),
         "heading requires live or shoot"
+    );
+    ensure!(
+        (1..=50).contains(&a.loop_ms)
+            && a.drive_delay_ms <= 1000
+            && a.pod_error.iter().all(|v| v.abs() <= 16.),
+        "invalid timing or pod error"
     );
     let on_field = |v: &f64| (0.0..=144.).contains(v);
     ensure!(
@@ -171,7 +193,8 @@ fn main() -> Result<()> {
         "body": a.body, "boxes": physics::boxes(), "via": via,
         // The model's intake is CAD -X. The controller drives toward +X.
         "cad_yaw": std::f64::consts::PI, "hull": hull,
-        "delay_ms": a.delay_ms, "odom_scale": a.odom_scale
+        "delay_ms": a.delay_ms, "odom_scale": a.odom_scale,
+        "loop_ms": a.loop_ms, "drive_delay_ms": a.drive_delay_ms, "pod_error": a.pod_error
     });
     println!("{scenario}");
     let (start, angle) = if auto {
@@ -242,13 +265,17 @@ fn main() -> Result<()> {
         };
         let mut output = [0.; 11];
         output[9] = 0.76;
-        let mut samples: VecDeque<(f64, [f64; 6])> = VecDeque::new();
+        let mut samples = VecDeque::from([(0., field.state())]);
+        let mut motors = VecDeque::new();
+        let mut applied = [0.; 3];
         let mut epoch = Instant::now();
         let mut t = 0.;
         let mut finish = None;
         let mut drops = 0;
         let mut hits = BTreeSet::new();
         let mut closed = false;
+        let mut tape_start = None;
+        let mut picked_up = false;
         let mut cmd = Controls::default();
         loop {
             let now = Instant::now();
@@ -262,15 +289,21 @@ fn main() -> Result<()> {
                     ensure!(field.feed(blue, false), "HIVE feed failed");
                     drops += 1;
                 }
-                contacts.extend(field.step(&output));
+                while motors.front().is_some_and(|&(when, _)| when <= t + 1e-9) {
+                    applied = motors.pop_front().unwrap().1;
+                }
+                let mut actuators = output;
+                actuators[..3].copy_from_slice(&applied);
+                contacts.extend(field.step(&actuators));
                 t += physics::STEP;
+                samples.push_back((t, field.state()));
             }
-            let state = field.state();
-            samples.push_back((t, state));
-            while samples.len() > 1 && samples[1].0 <= t - a.delay_ms / 1000. {
+            let state = samples.back().unwrap().1;
+            while samples.len() > 1 && samples[1].0 <= t - a.delay_ms / 1000. + 1e-9 {
                 samples.pop_front();
             }
-            let [x, y, h, vx, vy, w] = samples[0].1;
+            let [x, y, h, vx, vy, w] =
+                pod_reading(samples[0].1, angle, a.pod_error[0], a.pod_error[1]);
             let scale = a.odom_scale;
             let ox = (x - start[0]) * scale;
             let oy = (y - start[1]) * scale;
@@ -308,6 +341,10 @@ fn main() -> Result<()> {
             output = numbers(parts.next().unwrap())?
                 .try_into()
                 .map_err(|_| anyhow::anyhow!("invalid actuator frame"))?;
+            motors.push_back((
+                t + a.drive_delay_ms as f64 / 1000.,
+                [output[0], output[1], output[2]],
+            ));
             let mut event = String::new();
             if auto {
                 rec.meta["parked"] = json!(parts.next() == Some("1"));
@@ -319,6 +356,12 @@ fn main() -> Result<()> {
                         .unwrap()
                         .push(json!([rec.frames.len(), event]));
                     eprintln!("{t:.2}s  {event}");
+                    if let Some(first) = tape_start.take() {
+                        picked_up |= tape_report(&rec.frames[first..]);
+                    }
+                    if event.contains("COLLECT at back-wall line") {
+                        tape_start = Some(rec.frames.len());
+                    }
                 }
             }
             hits.extend(contacts.iter().copied());
@@ -344,15 +387,21 @@ fn main() -> Result<()> {
             if closed || t >= duration || finish.is_some_and(|end| t >= end) {
                 break;
             }
-            thread::sleep(Duration::from_millis(5).saturating_sub(now.elapsed()));
+            thread::sleep(Duration::from_millis(a.loop_ms).saturating_sub(now.elapsed()));
         }
         println!("stop");
         drop(tx);
-        let suffix = if a.delay_ms != 0. || a.odom_scale != 1. {
+        let mut suffix = if a.delay_ms != 0. || a.odom_scale != 1. {
             format!("-{}ms-{}x", a.delay_ms, a.odom_scale)
         } else {
             String::new()
         };
+        if a.loop_ms != 5 || a.drive_delay_ms != 0 || a.pod_error != [0., 0.] {
+            suffix += &format!(
+                "-loop{}-drive{}-pods{}_{}",
+                a.loop_ms, a.drive_delay_ms, a.pod_error[0], a.pod_error[1]
+            );
+        }
         let path = format!("runs/{label}-{}{suffix}.csv", a.body);
         fs::create_dir_all("runs")?;
         rec.save(Path::new(&path))?;
@@ -384,6 +433,10 @@ fn main() -> Result<()> {
                 (h.to_degrees() - ga + 180.).rem_euclid(360.) - 180.
             );
         }
+        ensure!(
+            !a.require_tape_pickup || picked_up,
+            "No confirmed back-wall pickup"
+        );
         ensure!(
             !a.fail_on_contact || hits.is_empty(),
             "Contact detected: {}",
@@ -443,4 +496,82 @@ fn scripted(name: &str, t: f64, sticks: &[f64]) -> Controls {
         _ => {}
     }
     c
+}
+
+// An uncompensated pod lever arm measures a point displaced from the centre.
+// Zero it at initialization and include the same angular motion in velocity.
+fn pod_reading(state: [f64; 6], initial: f64, forward: f64, left: f64) -> [f64; 6] {
+    let [x, y, h, vx, vy, w] = state;
+    let offset = |a: f64| {
+        let (s, c) = a.sin_cos();
+        (c * forward - s * left, s * forward + c * left)
+    };
+    let (x0, y0) = offset(initial);
+    let (dx, dy) = offset(h);
+    [x + (dx - x0), y + (dy - y0), h, vx - w * dy, vy + w * dx, w]
+}
+
+// Count physical reversals before the rollers start, ignoring small rate noise.
+// A planner decision alone cannot establish that the robot collected anything.
+fn tape_report(frames: &[Frame]) -> bool {
+    let (Some(first), Some(last)) = (frames.first(), frames.last()) else {
+        return false;
+    };
+    let mut direction = 0.;
+    let mut reversals = 0;
+    let mut intake = false;
+    for frame in frames {
+        if frame.row[10] > 0. {
+            intake = true;
+            break;
+        }
+        let rate = frame.row[6].to_degrees();
+        if rate.abs() >= 5. {
+            if direction * rate < 0. {
+                reversals += 1;
+            }
+            direction = rate.signum();
+        }
+    }
+    let gained = last.game[2] - first.game[2];
+    eprintln!("Back-wall approach: {reversals} yaw reversals, intake started={intake}, inventory change {gained:+}");
+    intake && gained > 0.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pod_motion_includes_velocity_and_initial_heading() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        let initial = [10., 20., PI, 0., 0., 0.];
+        assert_eq!(pod_reading(initial, PI, 2., 1.), initial);
+        let state = [10., 20., FRAC_PI_2, 3., 4., 2.];
+        assert_eq!(pod_reading(state, 0., 0., 0.), state);
+        for (actual, expected) in pod_reading(state, 0., 2., 1.)
+            .into_iter()
+            .zip([7., 21., FRAC_PI_2, -1., 2., 2.])
+        {
+            assert!((actual - expected).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn pickup_requires_both_intake_and_inventory_gain() {
+        let mut frames = vec![
+            Frame {
+                game: vec![0.; 3],
+                ..Frame::default()
+            };
+            2
+        ];
+        assert!(!tape_report(&frames));
+        frames[1].game[2] = 1.;
+        assert!(!tape_report(&frames));
+        frames[1].row[10] = 0.8;
+        assert!(tape_report(&frames));
+        frames[0].game[2] = 1.;
+        assert!(!tape_report(&frames));
+    }
 }

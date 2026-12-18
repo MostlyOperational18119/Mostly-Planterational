@@ -216,7 +216,60 @@ wall clearance before field use. The controller can reject a missed approach
 or sweep, but cannot detect missing pieces after an otherwise successful drive.
 The end-to-end checks read the simulated inventory independently.
 
-**Flower pickup.** From the scoring start the planner skips the back-wall
+### Reproduce a missed tape approach
+
+Run the red audience planner with the same pickup check in normal and stressed
+conditions. Add `--live` to watch in 3D. The second command deliberately
+introduces faults and should return an error **after** saving the run.
+
+```sh
+./simulation/run auto --start audience --alliance red --require-tape-pickup
+./simulation/run auto --start audience --alliance red --require-tape-pickup \
+  --loop-ms 32 --drive-delay-ms 24 --delay-ms 34 --pod-error -1.3 -1.3 --label tape-combined
+./simulation/run replay simulation/runs/tape-combined-measured-34ms-1x-loop32-drive24-pods-1.3_-1.3.csv
+```
+
+The back-wall report counts changes in physical turn direction before intake
+starts, ignoring rates below 5°/s. It covers the whole approach, including
+the initial turn. Check the heading and contact columns in the CSV to see
+where the reversals happen. `--require-tape-pickup` requires a completed
+back-wall attempt with positive intake power and a net gain in held pieces.
+Use it for audience runs that should collect. A successful park alone can
+otherwise hide a skipped sweep.
+
+These are **stress inputs**, not measurements of the Control Hub.
+
+- `--loop-ms` sets a minimum controller cycle period (default 5 ms). Read
+  the actual intervals from the CSV. Scheduling and JVM time can extend them.
+- `--drive-delay-ms` holds each drive request until its scheduled application
+  time (default 0 ms). The CSV records requested power. The intake, gate and
+  launcher do not get this extra delay.
+- `--delay-ms` selects older pose and velocity samples independently of the
+  controller period. Sensor and motor delays round up to the 2 ms physics step.
+- `--pod-error FORWARD LEFT` models residual pod offsets in inches, actual
+  minus configured. FORWARD is the fore/aft location error of the strafe pod,
+  LEFT the lateral error of the forward pod. Both default to zero. A turn
+  changes the reported position and velocity, leaving ground truth alone.
+
+For the example, a 90° left turn introduces +2.6 in of reported X error.
+At the wall the centre is already 7.125 in out, so the planner sees about
+9.73 in against a 7.95 in goal. Even square to the wall it cannot meet
+the 1.5 in entry tolerance. Try omitting the timing flags to isolate that
+effect. Timing alone can also cause oscillation and a missed approach,
+with results sensitive to the host's actual cycle time.
+
+To check this hypothesis on the robot, use **Test: Heading** in open space.
+Mark the chassis centre, zero with X, release the controls and turn the robot
+90° left by hand about that mark. Record the final X, Y and heading, and
+check that the centre stayed put. For an exact quarter turn with negligible
+translation, the equivalent FORWARD and LEFT errors are (Y − X)/2 and
+−(X + Y)/2. Repeat before drawing conclusions. In a failed auto, capture
+the Driver Station's `alignment missed` line with dx, dy and heading.
+Avoid changing tuned offsets based on the synthetic example.
+
+### Flower pickup
+
+From the scoring start the planner skips the back-wall
 line. A 0.5% distance error across the field can shift the robot by 0.64 in,
 enough to hit the wall or miss Pollen. The planner can still choose either
 flower when time allows.
@@ -380,7 +433,7 @@ The Gradle simulate task loads DesktopSim from the debug unit test classpath.
 It starts the Rust executable as a subprocess. Each frame supplies relative pose, field
 velocity, stick inputs and button states. SimRobot runs Robot.cycle(), Pedro
 with the competition Foresight configuration, Ivy and the existing fake FTC
-devices. It returns normalized drive commands and intake, transfer, gate and flywheel outputs.
+devices. It applies Pedro’s wheel power cache threshold and returns normalized drive commands and intake, transfer, gate and flywheel outputs.
 Desktop input bindings exercise subsystem commands directly. Android OpMode
 lifecycle and the full DriveTeleOp are outside this harness. Existing Java unit tests retain their fast SimForesight model.
 

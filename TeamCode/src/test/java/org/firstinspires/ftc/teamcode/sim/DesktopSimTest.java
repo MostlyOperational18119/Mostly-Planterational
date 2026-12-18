@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.sim;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.math.Pose;
 
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
@@ -15,6 +16,23 @@ import java.io.StringWriter;
 
 /** Exercise the desktop protocol and real robot cycle without Python or CAD. */
 public class DesktopSimTest {
+    @Test
+    public void motorCacheFiltersEachWheelButAlwaysWritesSignChanges() {
+        SimDrivetrain drive = new SimDrivetrain();
+        drive.useMotorCache(0.01);
+        drive.drive(new DrivePowers(0.2, 0, 0), false);
+        drive.drive(new DrivePowers(0.21, 0, 0.005), false);
+        // Left stays at .2, right changes to .215.
+        assertEquals(0.2075, drive.forward(), 1e-9);
+        assertEquals(0.0075, drive.turn(), 1e-9);
+        drive.drive(new DrivePowers(0.003, 0, 0), false);
+        drive.drive(new DrivePowers(-0.003, 0, 0), false);
+        assertEquals(-0.003, drive.forward(), 1e-9);
+        drive.stop();
+        drive.drive(new DrivePowers(-0.002, 0, 0), false);
+        assertEquals(-0.002, drive.forward(), 1e-9);
+    }
+
     @Test
     public void heldButtonsToggleOnceAndReverseOverridesCollect() throws Exception {
         StringBuilder frames = new StringBuilder();

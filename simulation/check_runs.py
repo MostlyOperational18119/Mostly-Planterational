@@ -74,7 +74,7 @@ class ControllerTest(unittest.TestCase):
     def test_planner_audience_collects_before_second_feed(self):
         run(
             "auto", "--alliance", "red", "--start", "audience", "--fail-on-contact",
-            label="auto-red-audience",
+            "--require-tape-pickup", label="auto-red-audience",
         )
         path = HERE / "runs/auto-red-audience-measured.json"
         meta = json.loads(path.read_text())
@@ -88,6 +88,48 @@ class ControllerTest(unittest.TestCase):
             self.assertEqual(data["frames"][pickup, 2], 0)
             self.assertEqual(data["frames"][shoot, 2], 4)
             self.assertEqual(data["outtake"][-1, -1], 7)
+
+    def test_back_wall_alignment_miss_is_detected(self):
+        # Deliberate lever-arm error puts the requested centre through the wall.
+        # Use a geometric fault because the oscillation threshold varies with host timing.
+        result = subprocess.run(
+            [str(HERE / "run"), "auto", "--start", "audience", "--alliance", "red",
+             "--loop-ms", "20", "--drive-delay-ms", "10", "--delay-ms", "8",
+             "--pod-error", "-3", "0", "--require-tape-pickup", "--label", "wall-miss"],
+            capture_output=True, text=True, timeout=90,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No confirmed back-wall pickup", result.stderr)
+        self.assertIn("alignment missed", result.stderr)
+        self.assertIn("intake started=false", result.stderr)
+        path = HERE / "runs/wall-miss-measured-8ms-1x-loop20-drive10-pods-3_0.csv"
+        with path.open() as file:
+            rows = list(csv.DictReader(file))
+        decisions = json.loads(path.with_suffix(".json").read_text())["decisions"]
+        first = next(i for i, msg in decisions if "COLLECT at back-wall line" in msg)
+        end, decision = decisions[-1]
+        self.assertIn("PARK", decision)
+        # The preload feed runs the intake before this approach.
+        approach = rows[first:end]
+        self.assertTrue(any("back" in r["contact"] for r in approach))
+        self.assertTrue(all(float(r["intake"]) == 0 for r in approach))
+
+    def test_drive_delay_precedes_sensor_delay(self):
+        subprocess.run(
+            [str(HERE / "run"), "drive", "--seconds", "0.6", "--loop-ms", "12",
+             "--drive-delay-ms", "100", "--delay-ms", "80", "--label", "timing"],
+            check=True, timeout=90, capture_output=True, text=True,
+        )
+        path = HERE / "runs/timing-measured-80ms-1x-loop12-drive100-pods0_0.csv"
+        with path.open() as file:
+            rows = list(csv.DictReader(file))
+        command = next(float(r["seconds"]) for r in rows if float(r["forward"]) > 0)
+        # Physical motion starts after the write. The reading follows 80 ms later.
+        for key, delay in (("x_in", 0.1), ("odom_x_in", 0.18)):
+            start = float(rows[0][key])
+            first = next(float(r["seconds"]) for r in rows if float(r[key]) > start + 0.001)
+            self.assertGreaterEqual(first - command, delay)
+            self.assertLess(first - command, delay + 0.06)
 
     def test_pickup_clearance_with_delayed_odometry(self):
         # A short reading pushed the lifting crossbar into the audience-side corner.

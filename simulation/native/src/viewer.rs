@@ -85,7 +85,7 @@ fn paths(meta: &Value, frames: &[Frame], overlay: bool) -> Vec<Line> {
             if f.contact.is_empty() { GREEN } else { RED },
             overlay,
         );
-        if meta["delay_ms"] != 0. || meta["odom_scale"] != 1. {
+        if (r[1] - r[14]).hypot(r[2] - r[15]) > 1e-6 || (r[3] - r[16]).abs() > 1e-6 {
             add(local(&hull, 14), AMBER, overlay)
         }
     }

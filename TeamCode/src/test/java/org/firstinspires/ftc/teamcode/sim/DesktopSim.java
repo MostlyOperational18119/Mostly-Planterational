@@ -61,6 +61,7 @@ public final class DesktopSim {
         }
         SimRobot sim = new SimRobot(planner == null ? TestPaths.START : planner.start,
                 Constants.foresightConfig);
+        sim.drivetrain.useMotorCache(Constants.drivetrainConfig.powerThreshold.get());
         double[] sticks = new double[3];
         Command routine;
         switch (scenario) {

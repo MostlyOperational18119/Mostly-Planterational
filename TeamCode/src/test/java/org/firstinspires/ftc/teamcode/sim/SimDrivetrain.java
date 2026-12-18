@@ -32,6 +32,13 @@ public final class SimDrivetrain implements Drivetrain {
 
     private double forward, strafe, turn;
     private boolean manual;
+    private final double[] applied = new double[4];
+    private double threshold;
+
+    /** Desktop physics only. Keep the lightweight JVM command tests ideal. */
+    void useMotorCache(double powerThreshold) {
+        threshold = powerThreshold;
+    }
 
     @Override
     public void drive(DrivePowers powers, boolean manual) {
@@ -43,6 +50,19 @@ public final class SimDrivetrain implements Drivetrain {
         forward = powers.forward() * scale;
         strafe = powers.strafe() * scale;
         turn = powers.turn() * scale;
+        if (threshold > 0) {
+            // Pedro revhub CachedMotor filters each normalized wheel independently.
+            double[] requested = wheels(powers);
+            for (int i = 0; i < applied.length; i++) {
+                double next = requested[i] * scale;
+                if (Math.abs(next - applied[i]) >= threshold
+                        || Math.signum(next) != Math.signum(applied[i])) applied[i] = next;
+            }
+            double fl = applied[0], fr = applied[1], bl = applied[2], br = applied[3];
+            forward = (fl + fr + bl + br) / 4;
+            strafe = (-fl + fr + bl - br) / 4;
+            turn = (-fl + fr - bl + br) / 4;
+        }
     }
 
     @Override
@@ -68,6 +88,7 @@ public final class SimDrivetrain implements Drivetrain {
     @Override
     public void stop() {
         forward = strafe = turn = 0;
+        java.util.Arrays.fill(applied, 0);
     }
 
     @Override
