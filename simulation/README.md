@@ -210,8 +210,13 @@ estimates inventory from pickup attempts. It receives no simulator piece count.
 **Back-wall pickup.** From the audience start the planner joins the lane
 32 in from the alliance wall, past the area where the tipped HIVE can drop
 Nectar. It drives intake-first with the ramp up and the roller at Pollen height, then raises the roller for travel.
-The 7.95 in centre line leaves only 0.825 in of nominal side clearance with
-the measured chassis. Check the odometry origin, actual roller reach and
+The planner finishes its turn at a staging target 12.49 in from the back wall
+(half the chassis diagonal plus 2 in). Once within 1.5 in and 5° it strafes
+at a requested maximum of 8 in/s toward the 8 in lane. The final strafe has
+its own timeout of about 1.12 s. The sweep takes over as soon as the lane
+alignment check passes. The square chassis has 0.875 in of nominal side
+clearance during the sweep. Moving the entire lane to 8.4 in lost two of
+four Pollen in a simulator trial. Check the odometry origin, actual roller reach and
 wall clearance before field use. The controller can reject a missed approach
 or sweep, but cannot detect missing pieces after an otherwise successful drive.
 The end-to-end checks read the simulated inventory independently.
@@ -253,7 +258,7 @@ These are **stress inputs**, not measurements of the Control Hub.
 
 For the example, a 90° left turn introduces +2.6 in of reported X error.
 At the wall the centre is already 7.125 in out, so the planner sees about
-9.73 in against a 7.95 in goal. Even square to the wall it cannot meet
+9.73 in against an 8 in goal. Even square to the wall it cannot meet
 the 1.5 in entry tolerance. Try omitting the timing flags to isolate that
 effect. Timing alone can also cause oscillation and a missed approach,
 with results sensitive to the host's actual cycle time.

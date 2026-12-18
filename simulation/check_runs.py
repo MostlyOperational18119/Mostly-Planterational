@@ -72,7 +72,7 @@ class ControllerTest(unittest.TestCase):
             self.assertEqual(data["frames"][-1, 2], 4)
 
     def test_planner_audience_collects_before_second_feed(self):
-        run(
+        rows = run(
             "auto", "--alliance", "red", "--start", "audience", "--fail-on-contact",
             "--require-tape-pickup", label="auto-red-audience",
         )
@@ -85,6 +85,16 @@ class ControllerTest(unittest.TestCase):
             decisions = meta["decisions"]
             pickup = next(i for i, event in decisions if "COLLECT at back-wall line" in event)
             shoot = next(i for i, event in decisions if i > pickup and "SHOOT at far spot" in event)
+            # Keep the chassis square inside its turning radius and check the
+            # nearest corner, including lateral overshoot entering the lane.
+            sweep = rows[pickup:shoot]
+            near = [r for r in sweep if r["x_in"] < 10.5]
+            self.assertTrue(near)
+            for r in near:
+                h = r["heading_rad"]
+                self.assertAlmostEqual(h, math.pi / 2, delta=math.radians(5))
+                gap = r["x_in"] - 7.7 * abs(math.cos(h)) - 7.125 * abs(math.sin(h))
+                self.assertGreater(gap, 0.7)
             self.assertEqual(data["frames"][pickup, 2], 0)
             self.assertEqual(data["frames"][shoot, 2], 4)
             self.assertEqual(data["outtake"][-1, -1], 7)
