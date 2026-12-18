@@ -75,6 +75,11 @@ public final class PlannedRoutine {
     public static double LINE_HEADING_KP = 1.0;
     public static double LINE_TURN_MAX = 0.3;
 
+    /** The sweep ends once it has gained less than this... */
+    public static double LINE_STALL_IN = 0.3;
+    /** ...in this long, ms: blocked, at the end of the lane or against something on it. */
+    public static double LINE_STALL_MS = 400;
+
     /** {@link #reach}: close enough to move on. */
     public static double REACH_TOLERANCE_IN = 2;
     public static double REACH_HEADING_DEG = 4;
@@ -215,8 +220,24 @@ public final class PlannedRoutine {
         situation.deadlineMs = deadlineMs;
         plan = Planner.decide(situation);
         onPlan.accept(String.format("%.1fs: %s", situation.elapsedMs / 1000, plan) + pickupResult);
-        step = commandFor(plan);
+        step = plan.kind == Planner.Kind.PARK ? commandFor(plan) : leaveForPark(commandFor(plan));
         step.start();
+    }
+
+    /**
+     * {@code step}, cut short once only the time to park from its goal is left (plus
+     * {@code Planner.PARK_MARGIN_MS}, inside {@code parkMs}). The planner budgets an expected
+     * feed, not the worst case, so a slow shot or pickup must never cost the park.
+     */
+    private Command leaveForPark(Command step) {
+        Pose end = plan.kind == Planner.Kind.COLLECT && !plan.pickup.flower
+                ? plan.pickup.to : plan.goal;
+        double parkMs = Planner.parkMs(end);          // once, at the decision: never per loop
+        return Groups.race(step, Commands.waitUntil(() -> {
+            boolean go = deadlineMs - (System.nanoTime() - startNanos) / 1e6 <= parkMs;
+            if (go) pickupResult = "\n" + plan.kind + " cut short: time to park";
+            return go;
+        }));
     }
 
     private Command commandFor(Planner.Plan p) {
@@ -312,8 +333,24 @@ public final class PlannedRoutine {
                 Timeouts.command(LINE_SLIDE_TIMEOUT_MS),
                 openLoop(r, () -> 0, () -> -Math.signum(cross.getAsDouble()) * LINE_SLIDE_POWER,
                         ax, ay, lane.heading()));
+        // Progress check: the end of the lane is against the wall and the corner, and a sweep
+        // stopped short of it pushed there until its timeout, 5 s and more on the robot.
+        double[] best = {Double.NEGATIVE_INFINITY};
+        long[] bestAt = {0};
         Command sweep = Groups.race(
                 Commands.waitUntil(() -> len - along.getAsDouble() <= LINE_STOP_TOLERANCE_IN),
+                Command.build().setStart(() -> {
+                    best[0] = Double.NEGATIVE_INFINITY;
+                    bestAt[0] = System.nanoTime();
+                }).setDone(() -> {
+                    double a = along.getAsDouble();
+                    long now = System.nanoTime();
+                    if (a > best[0] + LINE_STALL_IN) {
+                        best[0] = a;
+                        bestAt[0] = now;
+                    }
+                    return now - bestAt[0] >= LINE_STALL_MS * 1e6;
+                }),
                 Timeouts.command(Planner.collectMs(pickup) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS),
                 openLoop(r, () -> LINE_SWEEP_POWER,
                         () -> clamp(-LINE_CROSS_KP * cross.getAsDouble(), LINE_CROSS_MAX),
@@ -322,7 +359,7 @@ public final class PlannedRoutine {
             double left = len - along.getAsDouble();
             if (left > 0.5 * len) onMiss.run();
             report.accept(String.format("%s: %s, %.1f in left, %.1f in off the lane", pickup.name,
-                    left <= LINE_STOP_TOLERANCE_IN ? "in range" : "timeout", left,
+                    left <= LINE_STOP_TOLERANCE_IN ? "in range" : "stopped short", left,
                     cross.getAsDouble()));
         });
         return Groups.sequential(r.intake.rampUp(), r.intake.setForPollen(),

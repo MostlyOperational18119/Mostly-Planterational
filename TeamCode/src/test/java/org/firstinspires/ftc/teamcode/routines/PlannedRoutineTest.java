@@ -90,28 +90,35 @@ public class PlannedRoutineTest {
     }
 
     @Test
-    public void blockedFinalStrafeStillSweepsTheLine() {
-        // On the robot the slow strafe into the lane came in short, and the old 1.5 in gate
-        // skipped the pickup and parked. Now a strafe that never arrives gives up on its own
-        // bound and the sweep runs anyway, intake on, without counting it as missed.
+    public void aPinnedSweepGivesUpQuicklyInsteadOfPushing() {
+        // On the robot a sweep stopped short of the lane's end pushed there until its timeout
+        // (5 s and more) before the planner moved on. Pinned at the stage, the robot now runs
+        // the intake through the strafe and the sweep, then stops once it makes no progress.
         FieldMap.Pickup line = FieldMap.pickups().get(0);
         Pose shot = FieldMap.shotSpots().get(0).pose;
         SimRobot sim = new SimRobot(shot);
         boolean[] missed = {false};
+        List<String> reports = new ArrayList<>();
         Command pickup = PlannedRoutine.linePickup(sim.robot, Router.route(shot, line.approach()), line,
-                4000, r -> {}, () -> missed[0] = true);
+                4000, reports::add, () -> missed[0] = true);
         pickup.schedule();
-        long[] intakeOn = {0};
+        boolean[] intakeRan = {false};
+        long[] pinnedAt = {0};
         assertTrue(sim.cycleUntil(() -> {
             sim.localizer.setPose(line.approach());
             sim.drivetrain.stop();
-            if (intakeOn[0] == 0 && sim.intakeMotor.power() > 0) intakeOn[0] = System.nanoTime();
-            // Pinned at the stage, the sweep's follower still commands motion along the line.
-            return intakeOn[0] != 0 && System.nanoTime() - intakeOn[0] > 2_500_000_000L;
-        }, 5000));
-        assertTrue(sim.intakeMotor.power() > 0);
-        assertFalse(missed[0]);
-        pickup.cancel();
+            if (sim.intakeMotor.power() > 0) {
+                intakeRan[0] = true;
+                if (pinnedAt[0] == 0) pinnedAt[0] = System.nanoTime();
+            }
+            return !pickup.isScheduled();
+        }, 8000));
+        assertTrue(intakeRan[0]);
+        double ms = (System.nanoTime() - pinnedAt[0]) / 1e6;
+        assertTrue("took " + ms + " ms", ms < PlannedRoutine.LINE_SLIDE_TIMEOUT_MS
+                + PlannedRoutine.LINE_STALL_MS + 1500);
+        assertTrue(reports.toString(), reports.get(0).contains("stopped short"));
+        assertTrue("nothing was swept, so nothing is counted", missed[0]);
     }
 
     @Test

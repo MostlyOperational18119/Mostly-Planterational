@@ -168,4 +168,21 @@ public class PlannerTest {
         assertEquals(Planner.Kind.SHOOT, p.kind);
         assertEquals(Cell.Side.FAR, p.spot.cell);
     }
+
+    @Test
+    public void withTheTapeCollectedAndTimeLeftItGoesToShoot() {
+        // On the robot it parked here with 4 pollen held: the plan budgeted the feed's 6.5 s
+        // cap, though the feed ends once the HIVE tips.
+        Planner.Situation s = at(FieldMap.Start.AUDIENCE);
+        FieldMap.Pickup line = FieldMap.pickups().get(0);
+        s.start = s.pose;
+        s.pose = line.to;
+        s.held = 4;
+        s.likely = Cell.Side.FAR;
+        s.pickups.remove(line);
+        s.elapsedMs = 14_000;
+        Planner.Plan p = Planner.decide(s);
+        assertEquals(p.toString(), Planner.Kind.SHOOT, p.kind);
+        assertEquals(Cell.Side.FAR, p.spot.cell);
+    }
 }

@@ -47,6 +47,14 @@ public final class Planner {
     public static double AIM_ALLOWANCE_MS = 1500;
     /** Kept in hand when checking that the park still fits, ms. */
     public static double PARK_MARGIN_MS = 1000;
+    /**
+     * What a feed is expected to take when planning, ms: the feed ends once the HIVE tips, so
+     * planning on its cap ({@code ShootingRoutines.FIELD_FEED_MS}, 6.5 s) made the planner
+     * park with 4 pollen held and 18 s left. A shot that runs longer is cut short when it is
+     * time to leave for park ({@code PlannedRoutine}), so park still fits. <b>Measure</b>:
+     * from the gate opening to the HIVE tipping.
+     */
+    public static double FEED_ESTIMATE_MS = 2500;
 
     private Planner() {}
 
@@ -199,7 +207,7 @@ public final class Planner {
      * CELL is down, and then there is no feed, which is far longer.
      */
     static double shotMs(int held) {
-        return AIM_ALLOWANCE_MS + ShootingRoutines.FIELD_SHOOT_SETTLE_MS + feedMs(held);
+        return AIM_ALLOWANCE_MS + ShootingRoutines.FIELD_SHOOT_SETTLE_MS + FEED_ESTIMATE_MS;
     }
 
     /** The preload's feed time for a preload-sized load, the field feed for more. */
