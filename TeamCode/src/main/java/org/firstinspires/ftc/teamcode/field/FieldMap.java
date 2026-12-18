@@ -165,6 +165,12 @@ public final class FieldMap {
         /** Collect with the ramp down, for a flower ({@code Intake.setFlower}). */
         public final boolean flower;
 
+        /** Finish turning here before sliding squarely into the back-wall lane. */
+        public Pose approach() {
+            if (flower) return from;
+            return new Pose(Math.max(from.x(), robotRadius() + CLEARANCE_IN), from.y(), from.heading());
+        }
+
         Pickup(String name, Pose from, Pose to, double speedInPerS, int expected, boolean flower) {
             this.name = name;
             this.from = from;
@@ -181,11 +187,11 @@ public final class FieldMap {
     }
 
     // Join the lane beyond the audience CELL spill, then drive intake-first with the roller down.
-    // Pollen centres are x = 2.71. At x = 7.95 the 9.1 in roller reaches the balls
-    // and the measured chassis has 0.825 in of side clearance. Verify on the field.
-    public static double LINE_FROM_BACK_WALL_IN = 7.95;
+    // Pollen centres are x = 2.71. At x = 8.0 the 9.1 in roller reaches the balls
+    // and the measured chassis has 0.875 in of side clearance. Verify on the field.
+    public static double LINE_FROM_BACK_WALL_IN = 8.0;
     public static double LINE_START_FROM_ALLIANCE_WALL_IN = 32;
-    public static double LINE_END_FROM_BACK_WALL_IN = 7.95;
+    public static double LINE_END_FROM_BACK_WALL_IN = 8.0;
     // Allow for coasting and the crossbar swinging outward as the roller lifts.
     public static double LINE_END_FROM_ALLIANCE_WALL_IN = 12.3;
     public static double LINE_SPEED_IN_PER_S = 13;

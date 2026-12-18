@@ -53,6 +53,9 @@ public final class PlannedRoutine {
     public static double DRIVE_TIMEOUT_FACTOR = 1.5;
     public static double DRIVE_SLACK_MS = 1000;
 
+    /** Limit sideways momentum before the roller enters the tape lane. */
+    private static final double LINE_STRAFE_IN_PER_S = 8;
+
     /** Stop the back-wall sweep on first entry, without settling against the corner. */
     public static double LINE_STOP_TOLERANCE_IN = 0.65;
 
@@ -188,8 +191,7 @@ public final class PlannedRoutine {
 
     private Command commandFor(Planner.Plan p) {
         if (p.kind == Planner.Kind.COLLECT && !p.pickup.flower) {
-            double budget = Planner.driveMs(p.route)
-                    + (Planner.stageLineTurn(situation.pose, p.pickup) ? Planner.LINE_ALIGN_MS : 0);
+            double budget = Planner.driveMs(p.route) + Planner.LINE_ALIGN_MS;
             return linePickup(r, p.route, p.pickup,
                     budget * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS,
                     result -> pickupResult = "\n" + result, () -> missedPickup = true);
@@ -223,12 +225,23 @@ public final class PlannedRoutine {
     static Command linePickup(Robot r, Router.Route route, FieldMap.Pickup pickup, double timeoutMs,
                                 Consumer<String> report, Runnable onMiss) {
         Pose from = route.points.get(0);
-        Command approach = Planner.stageLineTurn(from, pickup)
-                ? lineApproach(r, from, pickup.from) : r.drive.follow(path(route));
-        // Foresight can remain busy correcting a usable pose, or finish a few degrees
-        // short and keep holding. Watch the actual pose throughout the same time budget.
-        Command entry = Groups.deadline(
-                Commands.waitUntil(() -> aligned(r.drive.pose(), pickup.from)), approach);
+        // Finish the turn outside the swept corner radius. Only a square robot
+        // may make the short, speed-limited strafe into roller range.
+        Pose lane = pickup.from;
+        Pose stage = route.points.get(route.points.size() - 1);
+        Command turn = Planner.stageLineTurn(from, pickup)
+                ? lineApproach(r, from, stage) : r.drive.follow(path(route));
+        Command entry = Groups.deadline(Commands.waitUntil(() -> aligned(r.drive.pose(), stage)), turn);
+        if (stage.distance(lane) > 0.01) {
+            Path slide = Paths.line(stage, lane).constant(lane)
+                    .with(Constants.foresightConfig.maxVelocityConstraint.at(LINE_STRAFE_IN_PER_S));
+            // Limit pushing against a wall if the localizer overstates clearance.
+            double slideMs = 1000 * stage.distance(lane) / LINE_STRAFE_IN_PER_S;
+            entry = Groups.sequential(entry, Timeouts.limit(
+                    r.drive.followUntilNear(slide, lane, 0, end -> {}), 2 * slideMs));
+        }
+        // Hand off on the first usable pose even if Foresight is still correcting.
+        entry = Groups.race(Commands.waitUntil(() -> aligned(r.drive.pose(), lane)), entry);
         return Groups.sequential(
                 Timeouts.limit(entry, timeoutMs),
                 Commands.conditional(() -> aligned(r.drive.pose(), pickup.from),

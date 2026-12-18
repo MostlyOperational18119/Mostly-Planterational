@@ -56,7 +56,7 @@ public class PlannedRoutineTest {
         SimRobot sim = new SimRobot(shot);
         boolean[] missed = {false};
         List<String> reports = new ArrayList<>();
-        Command pickup = PlannedRoutine.linePickup(sim.robot, Router.route(shot, line.from), line, 50,
+        Command pickup = PlannedRoutine.linePickup(sim.robot, Router.route(shot, line.approach()), line, 50,
                 reports::add, () -> missed[0] = true);
         pickup.schedule();
         assertTrue(sim.cycleUntil(() -> {
@@ -75,7 +75,7 @@ public class PlannedRoutineTest {
         FieldMap.Pickup line = FieldMap.pickups().get(0);
         Pose from = new Pose(16, line.from.y(), line.from.heading());
         SimRobot sim = new SimRobot(from);
-        Command pickup = PlannedRoutine.linePickup(sim.robot, Router.route(from, line.from), line,
+        Command pickup = PlannedRoutine.linePickup(sim.robot, Router.route(from, line.approach()), line,
                 3600, result -> {}, () -> {});
         pickup.schedule();
         // Simulate a chassis that cannot settle the final 1.2 inches of the strafe.
@@ -90,15 +90,41 @@ public class PlannedRoutineTest {
     }
 
     @Test
+    public void blockedFinalStrafeStopsBeforeTheOverallTimeout() {
+        FieldMap.Pickup line = FieldMap.pickups().get(0);
+        Pose shot = FieldMap.shotSpots().get(0).pose;
+        SimRobot sim = new SimRobot(shot);
+        List<String> reports = new ArrayList<>();
+        Command pickup = PlannedRoutine.linePickup(sim.robot, Router.route(shot, line.approach()), line,
+                4000, reports::add, () -> {});
+        pickup.schedule();
+        assertTrue(sim.cycleUntil(() -> {
+            sim.localizer.setPose(line.approach());
+            sim.drivetrain.stop();
+            assertEquals(0, sim.intakeMotor.power(), 0);
+            return !pickup.isScheduled();
+        }, 2000));
+        assertTrue(reports.get(0).contains("alignment missed"));
+        sim.cycles(2);
+        assertFalse(sim.drivetrain.isCommandingMotion());
+    }
+
+    @Test
     public void audienceShotToTapeArrivesIntakeFirst() {
         Pose shot = FieldMap.shotSpots().get(0).pose;
         FieldMap.Pickup line = FieldMap.pickups().get(0);
         SimRobot sim = new SimRobot(shot);
         List<String> reports = new ArrayList<>();
-        Command pickup = PlannedRoutine.linePickup(sim.robot, Router.route(shot, line.from), line,
+        Command pickup = PlannedRoutine.linePickup(sim.robot, Router.route(shot, line.approach()), line,
                 3600, reports::add, () -> {});
         pickup.schedule();
-        assertTrue(sim.cycleUntil(() -> sim.intakeMotor.power() > 0 || !pickup.isScheduled(), 4500));
+        assertTrue(line.approach().x() >= FieldMap.robotRadius() + FieldMap.CLEARANCE_IN);
+        assertTrue(sim.cycleUntil(() -> {
+            if (sim.pose().x() < FieldMap.robotRadius()) {
+                assertEquals(Math.PI / 2, sim.pose().heading(), Math.toRadians(5));
+            }
+            return sim.intakeMotor.power() > 0 || !pickup.isScheduled();
+        }, 4500));
         assertTrue(reports.toString(), sim.intakeMotor.power() > 0);
         assertTrue(sim.pose().distance(line.from) <= 1.5);
         assertEquals(Math.PI / 2, sim.pose().heading(), Math.toRadians(5));

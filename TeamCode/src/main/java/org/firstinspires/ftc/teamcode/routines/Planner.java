@@ -129,16 +129,17 @@ public final class Planner {
             // A half-percent scale error across the field consumes most of the
             // back-wall lane's side clearance. Use a flower from the scoring end.
             if (!p.flower && s.start != null && s.start.x() > FieldMap.FIELD_IN / 2) continue;
-            Router.Route there = Router.route(s.pose, p.from);
+            Pose approach = p.approach();
+            Router.Route there = Router.route(s.pose, approach);
             Pose exit = p.flower ? p.from : p.to;
             double step = driveMs(there) + collectMs(p);
-            if (stageLineTurn(s.pose, p)) step += LINE_ALIGN_MS;
+            if (!p.flower) step += LINE_ALIGN_MS;
             // For a carry into TeleOp, consider only the quickest pickup. Don't detour to
             // a farther one just because it ends closer to park.
             if (step < cheapestPickupMs) {
                 cheapestPickupMs = step;
                 double withPark = step + parkMs(exit);
-                carry = withPark <= left ? new Plan(Kind.COLLECT, null, p, p.from, there, step,
+                carry = withPark <= left ? new Plan(Kind.COLLECT, null, p, approach, there, step,
                         String.format("intake + park, %.1fs of %.1fs", withPark / 1000, left / 1000))
                         : null;
             }
@@ -149,7 +150,7 @@ public final class Planner {
                         + shotMs(s.held + p.expected) + parkMs(spot.pose));
             }
             if (step + after <= left && (best == null || step < best.ms)) {
-                best = new Plan(Kind.COLLECT, null, p, p.from, there, step,
+                best = new Plan(Kind.COLLECT, null, p, approach, there, step,
                         String.format("room for %d, %.1fs of %.1fs", p.expected,
                                 (step + after) / 1000, left / 1000));
             }
