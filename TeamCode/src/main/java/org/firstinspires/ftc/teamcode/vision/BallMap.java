@@ -129,30 +129,35 @@ public final class BallMap {
      * Null if none.
      */
     public Piece nearestCollectible(Alliance alliance, double x, double y) {
-        MirrorFrame.BallType ours = alliance == Alliance.RED ? MirrorFrame.BallType.RED_NECTAR
-                : alliance == Alliance.BLUE ? MirrorFrame.BallType.BLUE_NECTAR : null;
-        MirrorFrame.BallType theirs = alliance == Alliance.RED ? MirrorFrame.BallType.BLUE_NECTAR
-                : alliance == Alliance.BLUE ? MirrorFrame.BallType.RED_NECTAR : null;
         List<Piece> confirmed = pieces();
         Piece best = null;
         double bestD = Double.POSITIVE_INFINITY;
         for (Piece p : confirmed) {
-            if (p.type != MirrorFrame.BallType.POLLEN && p.type != ours) continue;
-            boolean clear = true;
-            for (Piece q : confirmed) {
-                boolean avoid = alliance == null ? q.type != MirrorFrame.BallType.POLLEN : q.type == theirs;
-                if (avoid && q.distanceTo(p.x, p.y) <= CLEAR_OF_OPPONENT_NECTAR_IN) {
-                    clear = false;
-                    break;
-                }
-            }
             double d = p.distanceTo(x, y);
-            if (clear && d < bestD) {
+            if (d < bestD && isCollectible(p, alliance, confirmed)) {
                 best = p;
                 bestD = d;
             }
         }
         return best;
+    }
+
+    /**
+     * Whether {@code p} is worth collecting for {@code alliance} among {@code confirmed}: pollen
+     * or the alliance's own nectar, clear of the opponent's (null alliance: pollen clear of any
+     * nectar). {@link #nearestCollectible}'s test, for callers holding a target by ID.
+     */
+    public static boolean isCollectible(Piece p, Alliance alliance, List<Piece> confirmed) {
+        MirrorFrame.BallType ours = alliance == Alliance.RED ? MirrorFrame.BallType.RED_NECTAR
+                : alliance == Alliance.BLUE ? MirrorFrame.BallType.BLUE_NECTAR : null;
+        MirrorFrame.BallType theirs = alliance == Alliance.RED ? MirrorFrame.BallType.BLUE_NECTAR
+                : alliance == Alliance.BLUE ? MirrorFrame.BallType.RED_NECTAR : null;
+        if (p.type != MirrorFrame.BallType.POLLEN && p.type != ours) return false;
+        for (Piece q : confirmed) {
+            boolean avoid = alliance == null ? q.type != MirrorFrame.BallType.POLLEN : q.type == theirs;
+            if (avoid && q.distanceTo(p.x, p.y) <= CLEAR_OF_OPPONENT_NECTAR_IN) return false;
+        }
+        return true;
     }
 
     /**

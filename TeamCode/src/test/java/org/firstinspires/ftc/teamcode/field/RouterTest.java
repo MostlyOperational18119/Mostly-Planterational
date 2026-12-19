@@ -68,4 +68,20 @@ public class RouterTest {
         assertTrue(Double.isFinite(route.lengthIn));
         assertEquals(close, route.points.get(0));
     }
+
+    @Test
+    public void aRobotStoppedBesideAHiveNeverRoutesOutAcrossIt() {
+        // Just off our HIVE's audience end, inside its grown box (as after a floor-ball chase
+        // stopped short of it): the straight line to park crosses the HIVE.
+        Pose beside = new Pose(FieldMap.OUR_HIVE.xMin - 12, 85, 0);
+        Pose park = FieldMap.park(0);
+        assertTrue(FieldMap.OUR_HIVE.crosses(beside.x(), beside.y(), park.x(), park.y()));
+        Router.Route route = Router.route(beside, park);
+        for (int i = 1; i < route.points.size(); i++) {
+            Pose a = route.points.get(i - 1), b = route.points.get(i);
+            for (FieldMap.Box hive : FieldMap.KEEP_OUT) {
+                assertFalse("leg " + i + " crosses a HIVE", hive.crosses(a.x(), a.y(), b.x(), b.y()));
+            }
+        }
+    }
 }

@@ -20,7 +20,9 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     aimError() — vision's aim corrected for the turn since capture;
 │                     shotDistance() — distance to the up CELL, last sighting held;
 │                     DEBUG_TIMING per-phase timing line
-├── subsystems/       Drive.java — Pedro Follower wrapped as a requirable subsystem
+├── subsystems/       Drive.java — Pedro Follower wrapped as a requirable subsystem; manual
+│                     drive from three axes or one DrivePowers supplier (teleopDrive, suspends),
+│                     robotCentric (ends when interrupted, for routines)
 │                     Intake.java — one open-loop motor ("intake"), collect/eject/off
 │                     Transfer.java — open-loop motor ("transfer") lifting pollen into the
 │                     flywheel, feed/reverse/off
@@ -31,7 +33,8 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     Vision.java — HIVE CELL clusters relative to the robot; which CELL is up
 │                     Mirror.java — other robots (RobotTracker) and floor balls (BallMap) from
 │                     the mirror camera, placed with the pose at each frame's capture (Robot
-│                     calls track() after follower.update()); nearestCollectible(alliance, x, y)
+│                     calls track() after follower.update()); setFieldMap for planner autos
+│                     (field.FieldMap.mirrorFieldMap); nearestCollectible(alliance, x, y)
 ├── vision/           VisionSource (interface) / LimelightSource (the only Limelight3A user)
 │                     VisionSample — LLResult reduced to per-tag robot-frame positions
 │                     ClusterFit — cluster centre from 2–4 of its tags; CellSighting
@@ -53,15 +56,18 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     BallMap — piece map of floor balls in the pose's frame: kept while out of
 │                     view (behind a robot, mast mask, blind ring, beyond the 8 sent), dropped
 │                     after 3 misses in plain view or when we drive over it; nearestCollectible
-│                     = pollen or own nectar, clear of the opponent's. Nothing drives to it yet
+│                     = pollen or own nectar, clear of the opponent's (isCollectible, shared).
+│                     Used by CollectRoutines, the planner's floor balls and the TeleOp assist
 ├── field/            Cell.java — the four HIVE CELLS and their tag IDs (manual §9.9)
 │                     Alliance.java
 │                     FieldMap.java — the field in the alliance frame (x from the back wall,
 │                     y = 144 − from the alliance wall; one map for both alliances): HIVES as
-│                     keep-outs, LOADING ZONE, starts, shot spots, pickups, park; robot size
+│                     keep-outs, LOADING ZONE, starts, shot spots, pickups, park; robot size;
+│                     mirrorFieldMap (walls + HIVES for Mirror), ballReachable, hitsObstacle
 │                     GameRules.java — rules decisions check (clock, possession limit 4,
 │                     preload, PARK); lists the rules still to encode for a TeleOp planner
-│                     Router.java — shortest route round the HIVES (grown by the robot's radius)
+│                     Router.java — shortest route round the HIVES (grown by the robot's radius);
+│                     a start/goal inside a grown box may leave it, but never across the HIVE
 ├── util/             Subsystem.java (the periodic hook Ivy lacks)
 │                     HubManager.java / LynxHubs.java (bulk-cache control)
 │                     LoopTimer.java, WriteGate.java, Timeouts.java, Fork.java
@@ -71,6 +77,10 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     AimController.java — chassis aim law (P + kS, capped), Panels-tunable
 │                     ShotMap.java — launch speed by distance, interpolated measured table
 │                     RangeController.java — drives to the shooting distance on vision range
+│                     ChaseController.java — steers the intake (front, INTAKE_DIRECTION 0) onto
+│                     a floor ball, Panels-tunable
+│                     ChaseTarget.java — keeps a chase's target ID unless another ball is
+│                     SWITCH_MARGIN_IN closer; find(pieces, id)
 ├── pedroPathing/     Constants.java — Pedro 3 configs (drivetrainConfig, localizerConfig,
 │                     foresightConfig), createFollower, LOCALIZER_INSTALLED, FORESIGHT_TUNED
 │                     StubLocalizer.java — fixed pose, for a chassis without odometry
@@ -81,10 +91,19 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     ShootingRoutines.java — aimAndShoot: aim on vision, then feed;
 │                     teleopShoot: hold-to-shoot (aim + drive to range + feed when ready);
 │                     shootIfUp / rangeAndShoot: range and shoot if the target CELL is up
-│                     Planner.java — pure decision: shoot / collect at a preset pickup / park,
-│                     from pose, time left, pieces held (estimated) and which CELL is up
+│                     Planner.java — pure decision: top up from a near floor ball / shoot /
+│                     collect at a preset pickup / collect a floor ball / carry / park, from
+│                     pose, time left, pieces held (estimated), which CELL is up and the
+│                     mapped floor balls (Situation.balls; none = the plan without them)
 │                     PlannedRoutine.java — runs the planner's steps, building each path when
-│                     it decides; never turns within a robot radius of a wall
+│                     it decides; never turns within a robot radius of a wall. Floor balls
+│                     from Mirror at each decision; a ball is chased directly when near and
+│                     clear, else a path stops BALL_APPROACH_IN short first; a ball whose
+│                     chase comes back empty is skipped until one is collected
+│                     CollectRoutines.java — chases mapped floor balls with the intake running
+│                     and its servos set for the ball (setWall at the end): collectNearest,
+│                     collect(count, timeout); collectBall(id) for the planner, ending if the
+│                     ball goes, an obstacle is ahead (LOOKAHEAD_IN) or it stalls (STALL_MS)
 ├── auto/             TestAuto.java — "Test: Out and Back", step 5 of §10
 │                     AimAndShootAuto.java — "Test: Aim and Shoot", no localizer needed
 │                     TestPaths.java — TestAuto's Paths, built at init
@@ -92,7 +111,8 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     RedPlannerAuto / BluePlannerAuto — "Red/Blue: Planner": the planner
 │                     autonomous (PlannerAutoBase): start picked with dpad left/right in init,
 │                     previews the first decision from what vision sees (PlannerAutos.firstPlan)
-└── teleop/           DriveTeleOp.java — driver control on the loop contract; hold Y to shoot
+└── teleop/           DriveTeleOp.java — driver control on the loop contract; hold Y to shoot,
+                      hold left trigger for the floor-ball collect assist
                       ShotCalibration.java — measures the flywheel, records SHOT_POINTS
                       IntakeServoCalibration.java — tunes intake and ramp presets on the robot
                       DriveMotorTest.java — one drive motor at a time (disabled)
@@ -112,9 +132,10 @@ limelight/            mirror_pipeline.py — Limelight 3A Python pipeline for th
 
 TeamCode/src/test/java/org/firstinspires/ftc/teamcode/
 ├── sim/              SimRobot (real Robot + Follower over fakes), SimDrivetrain,
-│                     SimLocalizer, SimForesight, FakeMotor, FakeVisionSource
+│                     SimLocalizer, SimForesight, FakeMotor, FakeVisionSource; with a
+│                     MirrorWorld, a FakeMirrorSource camera and balls picked up when driven over
 ├── util/             tier 1: WriteGate, LoopTimer, Timeouts, Aim, AimController,
-│                     PoseHistory, ShotMap, RangeController
+│                     PoseHistory, ShotMap, RangeController, ChaseController, ChaseTarget
 ├── vision/           tier 1: FieldFrame, ClusterFit, MirrorFrame (against the script's golden output),
 │                     MirrorCalibration, RobotTracker, BallMap (on MirrorWorld: rays cast against
 │                     simulated robots, walls and structures, balls in front of them, encoded as
@@ -124,7 +145,8 @@ TeamCode/src/test/java/org/firstinspires/ftc/teamcode/
 ├── subsystems/       tier 2: IntakeTest, TransferTest, OuttakeTest, DriveTest, VisionTest,
 │                     BatteryTest, MirrorTest (pose at capture, stale/foreign frames, balls)
 ├── routines/         tier 1: PlannerTest; tier 2: TestRoutinesTest, ShootingRoutinesTest,
-│                     PlannedRoutineTest
+│                     PlannedRoutineTest (incl. routing round a HIVE to a mapped ball, skipping
+│                     one the chase can't reach), CollectRoutinesTest
 └── RobotTest.java    tier 2: aimError latency correction, phase timing
 ```
 
@@ -164,6 +186,12 @@ architecture doc's implementation order (§10) has code; what is left needs the 
   the fixed hood angle — mechanical, not code. Autonomous ranging (`rangeAndShoot`) only
   drives forward: every auto shooting spot has a wall just behind, and backing up rammed it.
   Closer than range counts as in range there, so it shoots from where it is.
+- **Floor balls** (mirror camera, not yet driven: the domes have not arrived). TeleOp: hold
+  the left trigger to chase the nearest mapped collectible with the intake running; the
+  servos move only while it has a target, and with none the sticks drive as normal. Planner
+  autos set the mirror's map to the field frame and collect floor balls when the rules above
+  allow. `ChaseController`'s gains, `Planner.BALL_COLLECT_MS`/`CHASE_IN_PER_S` and
+  `CollectRoutines.LOOKAHEAD_IN` are estimates to check on the robot.
 - **Step 7:** the latency correction is live now the Pinpoint is in, but untested on the
   robot; once it is, `AimController`'s gains can go up.
   `Robot.LATENCY_CORRECTION` (Panels) switches it off to rule it in or out. Aiming has

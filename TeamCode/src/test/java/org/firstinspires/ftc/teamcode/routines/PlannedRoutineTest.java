@@ -14,6 +14,9 @@ import org.firstinspires.ftc.teamcode.field.GameRules;
 import org.firstinspires.ftc.teamcode.field.Router;
 import org.firstinspires.ftc.teamcode.sim.SimRobot;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
+import org.firstinspires.ftc.teamcode.subsystems.Mirror;
+import org.firstinspires.ftc.teamcode.vision.MirrorFrame;
+import org.firstinspires.ftc.teamcode.vision.MirrorWorld;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -473,5 +476,58 @@ public class PlannedRoutineTest {
         assertTrue(plans.toString(), plans.get(plans.size() - 1).contains("PARK"));
         assertTrue("not parked at " + sim.pose(),
                 GameRules.parked(FieldMap.footprint(sim.pose())));
+    }
+
+    /**
+     * From the audience start with too little time for a shot, the preload is carried and a
+     * floor ball is the only thing worth doing: the planner routes round our HIVE's corner to
+     * it, the chase collects it, and the robot parks, never on a HIVE.
+     */
+    @Test
+    public void itRoutesRoundAHiveToAMappedFloorBallThenParks() {
+        MirrorWorld world = new MirrorWorld().ball(MirrorFrame.BallType.POLLEN, 75, 112);
+        List<String> plans = runWithMirror(world, 9_000);
+        assertTrue(plans.toString(), plans.get(0).contains("COLLECT_BALL"));
+        assertTrue(plans.toString(), plans.get(1).contains("1 collected"));
+        assertTrue(plans.toString(), plans.get(plans.size() - 1).contains("PARK"));
+        assertTrue("the ball is still on the field", world.balls.isEmpty());
+    }
+
+    /**
+     * A ball the chase cannot reach (just off a HIVE's end, so the guard stops it) is skipped
+     * after one try instead of being chosen again and again.
+     */
+    @Test
+    public void aBallTheChaseCannotReachIsSkippedNotRetried() {
+        MirrorWorld world = new MirrorWorld().ball(MirrorFrame.BallType.POLLEN, 51, 85);
+        List<String> plans = runWithMirror(world, 9_000);
+        int chases = 0;
+        for (String p : plans) if (p.contains("COLLECT_BALL")) chases++;
+        assertEquals(plans.toString(), 1, chases);
+        assertTrue(plans.toString(), plans.get(1).contains("0 collected"));
+        assertTrue(plans.toString(), plans.get(plans.size() - 1).contains("PARK"));
+        assertEquals(1, world.balls.size());
+    }
+
+    /** Runs the planner from the audience start with a mirror camera; returns its decisions. */
+    private static List<String> runWithMirror(MirrorWorld world, double deadlineMs) {
+        SimRobot sim = new SimRobot(FieldMap.Start.AUDIENCE.pose(), world);
+        sim.robot.mirror.setFieldMap(FieldMap.mirrorFieldMap());
+        assertTrue("mirror did not map the ball", sim.cycleUntil(() ->
+                sim.robot.mirror.status() == Mirror.Status.TRACKING
+                        && sim.robot.mirror.balls().size() == world.balls.size(), 1000));
+        List<String> plans = new ArrayList<>();
+        Command routine = PlannedRoutine.build(sim.robot, Alliance.RED, deadlineMs,
+                shoot -> {}, plans::add);
+        routine.schedule();
+        Pose[] hit = {null};
+        assertTrue("never finished", sim.cycleUntil(() -> {
+            if (hit[0] == null && onAHive(sim.pose())) hit[0] = sim.pose();
+            return !routine.isScheduled();
+        }, (long) deadlineMs + 5000));
+        assertTrue("drove onto a HIVE at " + hit[0] + ": " + plans, hit[0] == null);
+        assertTrue("not parked at " + sim.pose() + " " + plans,
+                GameRules.parked(FieldMap.footprint(sim.pose())));
+        return plans;
     }
 }

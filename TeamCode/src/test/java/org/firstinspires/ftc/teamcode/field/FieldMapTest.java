@@ -80,4 +80,45 @@ public class FieldMapTest {
                     Math.cos(spot.pose.heading()) * toHive > 0);
         }
     }
+
+    @Test
+    public void theMirrorsMapHasTheWallsAndBothHives() {
+        org.firstinspires.ftc.teamcode.vision.FieldMap m = FieldMap.mirrorFieldMap();
+        assertTrue("beyond a wall", m.isStructure(-1, 72, 0));
+        assertTrue("beyond a wall", m.isStructure(72, 145, 0));
+        assertTrue("our HIVE", m.isStructure(70, 85, 0));
+        assertTrue("their HIVE", m.isStructure(74, 59, 0));
+        assertFalse("open floor", m.isStructure(30, 24, 0));
+        assertFalse("open floor", m.isStructure(120, 120, 0));
+    }
+
+    @Test
+    public void ballsUnderAHiveTheFlowerOrOffTheFieldAreNotReachable() {
+        assertTrue(FieldMap.ballReachable(30, 24));
+        assertTrue(FieldMap.ballReachable(110, 100));
+        assertFalse("under our HIVE", FieldMap.ballReachable(70, 85));
+        assertFalse("under their HIVE", FieldMap.ballReachable(74, 59));
+        FieldMap.Box flower = FieldMap.nearFlower();
+        assertFalse("on the flower's base", FieldMap.ballReachable(
+                flower.xMin + flower.width() / 2, (flower.yMin + flower.yMax) / 2));
+        assertFalse("off the field", FieldMap.ballReachable(-2, 72));
+        assertFalse("off the field", FieldMap.ballReachable(72, 150));
+        assertFalse(FieldMap.ballReachable(Double.NaN, 72));
+    }
+
+    @Test
+    public void theFootprintHitsAHiveOrTheFlowerOnlyWhenItOverlapsOne() {
+        assertFalse(FieldMap.hitsObstacle(new Pose(30, 24, 0)));
+        assertFalse(FieldMap.hitsObstacle(FieldMap.Start.AUDIENCE.pose()));
+        double half = FieldMap.ROBOT_LENGTH_IN / 2;
+        assertFalse("just short of our HIVE", FieldMap.hitsObstacle(
+                new Pose(FieldMap.OUR_HIVE.xMin - half - 0.1, 85, 0)));
+        assertTrue("nose on our HIVE", FieldMap.hitsObstacle(
+                new Pose(FieldMap.OUR_HIVE.xMin - half + 0.5, 85, 0)));
+        assertTrue("on their HIVE", FieldMap.hitsObstacle(new Pose(74, 59, 1)));
+        FieldMap.Box flower = FieldMap.nearFlower();
+        assertTrue("against the flower", FieldMap.hitsObstacle(new Pose(
+                flower.xMin + flower.width() / 2, flower.yMin - FieldMap.ROBOT_LENGTH_IN / 2 + 0.5,
+                Math.PI / 2)));
+    }
 }

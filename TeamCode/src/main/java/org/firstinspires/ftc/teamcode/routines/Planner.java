@@ -7,6 +7,7 @@ import org.firstinspires.ftc.teamcode.field.Cell;
 import org.firstinspires.ftc.teamcode.field.FieldMap;
 import org.firstinspires.ftc.teamcode.field.GameRules;
 import org.firstinspires.ftc.teamcode.field.Router;
+import org.firstinspires.ftc.teamcode.vision.MirrorFrame;
 
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -21,14 +22,22 @@ import java.util.Set;
  *
  * <p>The rule, in order:
  * <ol>
+ *   <li><b>Top up</b>: holding some but fewer than the preload, collect a mapped floor ball
+ *       ({@link Situation#balls}) whose route is within {@link #TOP_UP_ROUTE_IN}, if that still
+ *       leaves time to shoot and park.
  *   <li><b>Shoot</b> if holding anything and some shooting spot for a CELL that may be up can be
  *       reached, shot from, and parked from in the time left. Cheapest such spot wins.
  *   <li><b>Collect</b> at the cheapest unvisited pickup if the robot has room for what it
- *       gives ({@link GameRules#MAX_POSSESSION}) and there is time to collect and park.
- *       Prefer pickups that also leave time for a shot. Recheck the clock after intake.
+ *       gives ({@link GameRules#MAX_POSSESSION}) and there is time to collect, shoot and park.
+ *   <li><b>Collect a floor ball</b>: the cheapest reachable mapped ball, with room for it and
+ *       time to collect, shoot and park.
+ *   <li><b>Carry</b> into TeleOp when nothing fits with a shot: the quickest pickup if it and
+ *       the park fit, else the cheapest floor ball if it and the park fit.
  *   <li><b>Park</b> otherwise. Parking itself is always planned for: nothing is chosen that
  *       would leave too little time to reach the LOADING ZONE.
  * </ol>
+ * With no floor balls mapped the floor-ball rules never fire, and the plan is what it was
+ * without them.
  * Times are estimates: route length at {@link #DRIVE_IN_PER_S} plus fixed allowances. They are
  * deliberately pessimistic; a plan that runs long is cut off by the OpMode's deadline.
  */
@@ -67,6 +76,15 @@ public final class Planner {
      */
     public static double FEED_ESTIMATE_MS = 2500;
 
+    /** Floor balls: the final chase and intake, beyond the drive, ms. <b>Estimate.</b> */
+    public static double BALL_COLLECT_MS = 1200;
+    /** Average speed of a direct chase on {@code ChaseController}, in/s. <b>Estimate.</b> */
+    public static double CHASE_IN_PER_S = 20;
+    /** A ball this close in a straight, clear line is chased directly, without a path, in. */
+    public static double DIRECT_CHASE_IN = 36;
+    /** Topping up before a shot: only balls with a route this short, inches. */
+    public static double TOP_UP_ROUTE_IN = 36;
+
     private Planner() {}
 
     /** What the planner knows when it decides. */
@@ -85,15 +103,39 @@ public final class Planner {
         public final Set<Cell.Side> notUp = EnumSet.noneOf(Cell.Side.class);
         /** Pickups not visited yet. */
         public final List<FieldMap.Pickup> pickups = new ArrayList<>(FieldMap.pickups());
+        /** Collectible floor balls the mirror camera has mapped, in this frame. Empty: none. */
+        public final List<FloorBall> balls = new ArrayList<>();
     }
 
-    public enum Kind { SHOOT, COLLECT, PARK }
+    /** A collectible ball on the floor, from the mirror camera's map. */
+    public static final class FloorBall {
+        /** The ball map's ID, so the chase can follow this one ball. */
+        public final int id;
+        public final MirrorFrame.BallType type;
+        public final double x, y;
+
+        public FloorBall(int id, MirrorFrame.BallType type, double x, double y) {
+            this.id = id;
+            this.type = type;
+            this.x = x;
+            this.y = y;
+        }
+
+        @Override
+        public String toString() {
+            return String.format("ball %d (%s)", id, type);
+        }
+    }
+
+    public enum Kind { SHOOT, COLLECT, COLLECT_BALL, PARK }
 
     /** A decision: what to do, where, the route there, and why (for telemetry). */
     public static final class Plan {
         public final Kind kind;
         public final FieldMap.ShotSpot spot;
         public final FieldMap.Pickup pickup;
+        /** {@link Kind#COLLECT_BALL}'s ball, else null. */
+        public final FloorBall ball;
         /** The goal pose of the drive, and the route to it. */
         public final Pose goal;
         public final Router.Route route;
@@ -103,9 +145,15 @@ public final class Planner {
 
         Plan(Kind kind, FieldMap.ShotSpot spot, FieldMap.Pickup pickup, Pose goal,
              Router.Route route, double ms, String why) {
+            this(kind, spot, pickup, null, goal, route, ms, why);
+        }
+
+        Plan(Kind kind, FieldMap.ShotSpot spot, FieldMap.Pickup pickup, FloorBall ball, Pose goal,
+             Router.Route route, double ms, String why) {
             this.kind = kind;
             this.spot = spot;
             this.pickup = pickup;
+            this.ball = ball;
             this.goal = goal;
             this.route = route;
             this.ms = ms;
@@ -114,13 +162,20 @@ public final class Planner {
 
         @Override
         public String toString() {
-            String where = spot != null ? spot.name : pickup != null ? pickup.name : "LOADING ZONE";
+            String where = spot != null ? spot.name : pickup != null ? pickup.name
+                    : ball != null ? ball.toString() : "LOADING ZONE";
             return kind + " at " + where + " (" + why + ")";
         }
     }
 
     public static Plan decide(Situation s) {
         double left = s.deadlineMs - s.elapsedMs;
+
+        // Short of the preload: one nearby ball first, while a shot and the park still fit.
+        if (s.held > 0 && s.held < GameRules.PRELOAD_COUNT) {
+            Plan topUp = cheapestBall(s, left, true, TOP_UP_ROUTE_IN, "top up");
+            if (topUp != null) return topUp;
+        }
 
         if (s.held > 0) {
             Plan best = null;
@@ -182,12 +237,69 @@ public final class Planner {
             }
         }
         if (best != null) return best;
+        Plan ball = cheapestBall(s, left, true, Double.POSITIVE_INFINITY, "room for 1");
+        if (ball != null) return ball;
         if (carry != null) return carry;
+        ball = cheapestBall(s, left, false, Double.POSITIVE_INFINITY, "intake + park");
+        if (ball != null) return ball;
 
         Pose park = FieldMap.park(s.pose.heading());
         Router.Route there = Router.route(s.pose, park);
         return new Plan(Kind.PARK, null, null, park, there, driveMs(there),
                 s.held > 0 ? "no CELL to shoot in time" : parkReason);
+    }
+
+    /**
+     * The cheapest reachable floor ball with a route no longer than {@code maxRouteIn}, if the
+     * robot has room for it and there is time to collect it and then shoot and park
+     * ({@code thenShoot}) or just park. Null if none.
+     */
+    private static Plan cheapestBall(Situation s, double left, boolean thenShoot,
+                                     double maxRouteIn, String why) {
+        if (s.held >= GameRules.MAX_POSSESSION) return null;
+        Plan best = null;
+        for (FloorBall b : s.balls) {
+            if (!FieldMap.ballReachable(b.x, b.y)) continue;
+            Pose goal = ballGoal(s.pose, b);
+            Router.Route there = Router.route(s.pose, goal);
+            if (there.lengthIn > maxRouteIn) continue;
+            double step = ballStepMs(there);
+            if (best != null && step >= best.ms) continue;
+            double after = thenShoot ? Double.POSITIVE_INFINITY : parkMs(goal);
+            if (thenShoot) {
+                for (FieldMap.ShotSpot spot : candidateSpots(s)) {
+                    after = Math.min(after, driveMs(Router.route(goal, spot.pose))
+                            + shotMs(s.held + 1) + parkMs(spot.pose));
+                }
+            }
+            if (step + after <= left) {
+                best = new Plan(Kind.COLLECT_BALL, null, null, b, goal, there, step,
+                        String.format("%s, %.1fs of %.1fs", why, (step + after) / 1000, left / 1000));
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Where a ball chase ends: on the ball, facing it along the route's last leg. Router's
+     * legs do not depend on the goal's heading, so the route is found first, then the heading.
+     */
+    static Pose ballGoal(Pose from, FloorBall b) {
+        List<Pose> pts = Router.route(from, new Pose(b.x, b.y, from.heading())).points;
+        Pose before = pts.get(pts.size() - 2);
+        double h = Math.hypot(b.x - before.x(), b.y - before.y()) < 1e-6 ? from.heading()
+                : Math.atan2(b.y - before.y(), b.x - before.x());
+        return new Pose(b.x, b.y, h);
+    }
+
+    /** Whether a ball route is chased directly: one clear straight leg, and short. */
+    static boolean directChase(Router.Route r) {
+        return r.points.size() == 2 && r.lengthIn <= DIRECT_CHASE_IN;
+    }
+
+    /** A floor ball's step: a direct chase, or a path round the obstacles and then the chase. */
+    static double ballStepMs(Router.Route r) {
+        return (directChase(r) ? r.lengthIn / CHASE_IN_PER_S * 1000 : driveMs(r)) + BALL_COLLECT_MS;
     }
 
     /**

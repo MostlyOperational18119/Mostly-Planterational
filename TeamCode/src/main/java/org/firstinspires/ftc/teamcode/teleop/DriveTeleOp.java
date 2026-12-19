@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.teleop;
 
 import com.bylazar.telemetry.PanelsTelemetry;
 import com.bylazar.telemetry.TelemetryManager;
+import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.math.Pose;
 import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.Scheduler;
@@ -15,8 +16,12 @@ import org.firstinspires.ftc.teamcode.field.Alliance;
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 import org.firstinspires.ftc.teamcode.routines.ShootingRoutines;
 import org.firstinspires.ftc.teamcode.util.AimController;
+import org.firstinspires.ftc.teamcode.util.ChaseController;
+import org.firstinspires.ftc.teamcode.util.ChaseTarget;
 import org.firstinspires.ftc.teamcode.util.RangeController;
 import org.firstinspires.ftc.teamcode.util.Timeouts;
+import org.firstinspires.ftc.teamcode.vision.BallMap;
+import org.firstinspires.ftc.teamcode.vision.MirrorFrame;
 
 /**
  * Driver control on the loop contract — and, for now, the loop-budget test fixture.
@@ -31,7 +36,14 @@ import org.firstinspires.ftc.teamcode.util.Timeouts;
  * — no mode flags, no state machine.
  *
  * <p>Intake: hold right bumper to collect, left bumper to eject (eject wins if both are held).
- * Both launches below run the intake while they feed, and the bumpers do nothing meanwhile.
+ * Both launches and the collect assist run the intake themselves, and the bumpers do nothing
+ * meanwhile.
+ *
+ * <p>Collect assist: hold the <b>left trigger</b> to chase the nearest mapped collectible floor
+ * ball (the mirror camera's {@link BallMap}) with the intake running. While it has a target it
+ * raises the ramp and sets {@code intakeServo} for the ball's type; with no target (no mirror,
+ * no localizer, nothing mapped) the sticks drive as normal and the servos stay where the
+ * D-pad put them. With no alliance chosen it chases pollen only. A launch takes precedence.
  *
  * <p>During init, D-pad left selects Toggle (default) and right selects Direct.
  * In Toggle, up toggles the ramp and right toggles intake height. B + right selects nectar.
@@ -58,6 +70,8 @@ public class DriveTeleOp extends LinearOpMode {
     private static final double SNAP_TIMEOUT_MS = 1500;
 
     private Alliance alliance;
+    /** The collect assist's target, or null; updated by the assist each cycle. */
+    private BallMap.Piece collectTarget;
 
     @Override
     public void runOpMode() {
@@ -85,6 +99,13 @@ public class DriveTeleOp extends LinearOpMode {
                 () -> -gamepad1.left_stick_x,
                 () -> -gamepad1.right_stick_x,
                 () -> aimError(robot));
+        Command collectAssist = Groups.parallel(
+                robot.drive.teleopDrive(() -> collectAssistPowers(robot), true),
+                robot.intake.collect());
+        Command rampUp = robot.intake.rampUp();
+        Command forPollen = robot.intake.setForPollen();
+        Command forNectar = robot.intake.setForNectar();
+        MirrorFrame.BallType servoType = null;
 
         while (opModeInInit()) {
             // xWasPressed, not x: it consumes the press, which would otherwise still be latched
@@ -106,25 +127,48 @@ public class DriveTeleOp extends LinearOpMode {
         driverControl.schedule();
 
         while (opModeIsActive()) {
-            // Gamepad-triggered scheduling is the TeleOp equivalent of a routine (§8.3).
-            // Needs Foresight to hold a heading; before AutoTune the snap would just freeze the
-            // drive for SNAP_TIMEOUT_MS.
-            if (gamepad1.aWasPressed() && Constants.canFollowPaths()) {
-                Timeouts.limit(robot.drive.turnTo(0), SNAP_TIMEOUT_MS).schedule();
-            }
             if (gamepad1.xWasPressed()) toggle(manualLaunch);
             // A launch runs the intake itself and holds its requirement throughout, so the
-            // bumpers stand down meanwhile: scheduling either would interrupt the launch.
-            boolean launching = manualLaunch.isScheduled() || (shoot != null && gamepad1.y);
+            // bumpers and the collect assist stand down meanwhile.
+            boolean shooting = shoot != null && gamepad1.y;
+            boolean launching = manualLaunch.isScheduled() || shooting;
+            boolean assisting = gamepad1.left_trigger > 0.5 && !launching;
+            boolean aiming = gamepad1.right_trigger > 0.5 && !shooting && !assisting;
             intakeControls.update(gamepad1);
+            if (shoot != null && !shooting) whileHeld(shoot, false);
+            // Every drive assist suspends driverControl. Release the one not wanted first, so
+            // the other takes the drive without preempting it.
+            if (assisting) {
+                whileHeld(aim, false);
+                whileHeld(collectAssist, true);
+            } else {
+                whileHeld(collectAssist, false);
+                collectTarget = null;
+                whileHeld(aim, aiming);
+            }
+            // The servos move only for a target, so a held trigger with nothing mapped never
+            // undoes the driver's D-pad presets.
+            BallMap.Piece target = collectTarget;
+            if (target == null) {
+                servoType = null;
+            } else if (target.type != servoType) {
+                if (servoType == null) rampUp.schedule();
+                (target.type == MirrorFrame.BallType.POLLEN ? forPollen : forNectar).schedule();
+                servoType = target.type;
+            }
             // Eject first: on its release it cancels before collect reschedules, so letting go
             // of eject while still holding collect drops straight back into collecting.
-            whileHeld(eject, gamepad1.left_bumper && !launching);
-            whileHeld(collect, gamepad1.right_bumper && !gamepad1.left_bumper && !launching);
-            // Both require the drive, like driverControl: holding suspends it, releasing
-            // resumes it. Shoot also takes the flywheel and transfer from a manual launch.
-            whileHeld(aim, gamepad1.right_trigger > 0.5);
-            if (shoot != null) whileHeld(shoot, gamepad1.y);
+            boolean bumpers = !launching && !assisting;
+            whileHeld(eject, gamepad1.left_bumper && bumpers);
+            whileHeld(collect, gamepad1.right_bumper && !gamepad1.left_bumper && bumpers);
+            // Shoot also takes the flywheel and transfer from a manual launch.
+            if (shooting) whileHeld(shoot, true);
+            // Gamepad-triggered scheduling is the TeleOp equivalent of a routine (§8.3).
+            // Needs Foresight to hold a heading, and yields to a held drive assist.
+            if (gamepad1.aWasPressed() && !assisting && !aiming && !shooting
+                    && Constants.canFollowPaths()) {
+                Timeouts.limit(robot.drive.turnTo(0), SNAP_TIMEOUT_MS).schedule();
+            }
             robot.cycle();
         }
 
@@ -140,7 +184,39 @@ public class DriveTeleOp extends LinearOpMode {
         return alliance == null ? Double.NaN : robot.shotDistance(alliance);
     }
 
+    /** The chase toward the assist's target, or the driver's sticks with no target. */
+    private DrivePowers collectAssistPowers(Robot robot) {
+        if (Constants.LOCALIZER_INSTALLED && !robot.drive.localizationLost()) {
+            Pose pose = robot.drive.pose();
+            BallMap.Piece nearest = robot.mirror.nearestCollectible(alliance, pose.x(), pose.y());
+            collectTarget = ChaseTarget.select(collectTarget, robot.mirror.balls(), nearest,
+                    alliance, pose.x(), pose.y());
+            if (collectTarget != null) {
+                ChaseController.Powers p = ChaseController.powers(pose.x(), pose.y(),
+                        pose.heading(), collectTarget.x(), collectTarget.y());
+                if (p != null) return new DrivePowers(p.forward, p.strafe, p.turn);
+            }
+        }
+        collectTarget = null;
+        return new DrivePowers(-gamepad1.left_stick_y, -gamepad1.left_stick_x,
+                -gamepad1.right_stick_x);
+    }
+
     private String status(Robot robot) {
+        return aimStatus(robot) + "\ncollect (left trigger): " + collectStatus(robot);
+    }
+
+    private String collectStatus(Robot robot) {
+        BallMap.Piece target = collectTarget;
+        if (target != null) {
+            Pose pose = robot.drive.pose();
+            return String.format("%s %.1f in", target.type, target.distanceTo(pose.x(), pose.y()));
+        }
+        return "no target (mirror " + robot.mirror.status() + ", "
+                + robot.mirror.balls().size() + " mapped)";
+    }
+
+    private String aimStatus(Robot robot) {
         if (alliance == null) return "alliance: NOT SET (X blue, B red) — aiming disabled";
         double error = aimError(robot);
         String aim = Double.isNaN(error) ? "no target"

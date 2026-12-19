@@ -26,7 +26,7 @@ public final class Router {
         public final List<Pose> points;
         public final double lengthIn;
 
-        Route(List<Pose> points, double lengthIn) {
+        public Route(List<Pose> points, double lengthIn) {
             this.points = Collections.unmodifiableList(points);
             this.lengthIn = lengthIn;
         }
@@ -40,11 +40,16 @@ public final class Router {
     public static Route route(Pose from, Pose to) {
         double grow = FieldMap.robotRadius() + FieldMap.CLEARANCE_IN;
         List<FieldMap.Box> boxes = new ArrayList<>();
-        for (FieldMap.Box b : FieldMap.KEEP_OUT) boxes.add(b.grown(grow));
+        List<FieldMap.Box> raw = new ArrayList<>();
+        for (FieldMap.Box b : FieldMap.KEEP_OUT) {
+            boxes.add(b.grown(grow));
+            raw.add(b);
+        }
 
         // Give the intake extra room as the follower rounds the flower on the way to park.
         // The deliberate pickup runs separately, from the staging pose outside this box.
         boxes.add(FieldMap.nearFlower().grown(grow + 3));
+        raw.add(FieldMap.nearFlower());
 
         List<double[]> nodes = new ArrayList<>();
         nodes.add(new double[]{from.x(), from.y()});
@@ -75,7 +80,7 @@ public final class Router {
             done[u] = true;
             if (u == 1) break;
             for (int v = 0; v < n; v++) {
-                if (done[v] || !clear(nodes.get(u), nodes.get(v), from, to, boxes)) continue;
+                if (done[v] || !clear(nodes.get(u), nodes.get(v), from, to, boxes, raw)) continue;
                 double d = dist[u] + Math.hypot(nodes.get(v)[0] - nodes.get(u)[0],
                         nodes.get(v)[1] - nodes.get(u)[1]);
                 if (d < dist[v]) {
@@ -100,14 +105,24 @@ public final class Router {
         return new Route(points, dist[1]);
     }
 
+    /**
+     * Whether the leg a–b crosses no grown box. A leg leaving (or reaching) a start (or goal)
+     * inside a grown box is let through that box, but still not through the obstacle itself:
+     * a robot stopped beside a HIVE must not plan its way out across it.
+     */
     private static boolean clear(double[] a, double[] b, Pose from, Pose to,
-                                 List<FieldMap.Box> boxes) {
-        for (FieldMap.Box box : boxes) {
-            if (touches(a, from) && box.contains(from.x(), from.y())) continue;
-            if (touches(b, to) && box.contains(to.x(), to.y())) continue;
-            if (touches(b, from) && box.contains(from.x(), from.y())) continue;
-            if (touches(a, to) && box.contains(to.x(), to.y())) continue;
-            if (box.crosses(a[0], a[1], b[0], b[1])) return false;
+                                 List<FieldMap.Box> boxes, List<FieldMap.Box> raw) {
+        for (int i = 0; i < boxes.size(); i++) {
+            FieldMap.Box box = boxes.get(i);
+            boolean exempt = (touches(a, from) || touches(b, from)) && box.contains(from.x(), from.y())
+                    || (touches(a, to) || touches(b, to)) && box.contains(to.x(), to.y());
+            FieldMap.Box test = box;
+            if (exempt) {
+                test = raw.get(i);
+                // Already on the obstacle itself (unexpected): let it get off any way it can.
+                if (test.contains(from.x(), from.y()) || test.contains(to.x(), to.y())) continue;
+            }
+            if (test.crosses(a[0], a[1], b[0], b[1])) return false;
         }
         return true;
     }

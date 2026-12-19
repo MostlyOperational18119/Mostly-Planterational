@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import com.pedropathing.api.Paths;
+import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.math.Pose;
 import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.Scheduler;
@@ -84,6 +85,48 @@ public class DriveTest {
         assertTrue("driver control should be back in manual mode", sim.follower.manual());
         // Regression: Pedro 2's PedroCommands.turnTo ended after its 100 ms path-end timeout.
         assertEquals(Math.PI / 2, sim.pose().heading(), Math.toRadians(3));
+    }
+
+    @Test
+    public void robotCentricUsesLiveAxesAndEndsOnPreemption() {
+        sim.follower.setPose(new Pose(0, 0, Math.PI / 2));
+        double[] forward = {0.4};
+        Command automated = drive.robotCentric(() -> forward[0], () -> 0.2, () -> 0.1);
+        assertTrue(automated.requirements().contains(drive));
+        automated.schedule();
+        sim.cycles(3);
+        assertEquals(0.4, sim.drivetrain.forward(), 1e-9);
+        assertEquals(0.2, sim.drivetrain.strafe(), 1e-9);
+        assertEquals(0.1, sim.drivetrain.turn(), 1e-9);
+        forward[0] = 0.2;
+        sim.cycles(2);
+        assertEquals(0.2, sim.drivetrain.forward(), 1e-9);
+
+        // Ends rather than suspends: nothing resumes it once the replacement is gone.
+        Command replacement = drive.robotCentric(() -> 0, () -> 0, () -> 0);
+        replacement.schedule();
+        assertFalse(automated.isScheduled());
+        replacement.cancel();
+        sim.cycles(3);
+        assertFalse(automated.isScheduled());
+        assertFalse(sim.drivetrain.isCommandingMotion());
+    }
+
+    @Test
+    public void teleopDriveFromOneVectorSuspendsAndResumes() {
+        Command driver = drive.teleopDrive(() -> new DrivePowers(0.5, 0, 0), true);
+        driver.schedule();
+        sim.cycles(3);
+        assertEquals(0.5, sim.drivetrain.forward(), 1e-9);
+        Command assist = drive.robotCentric(() -> 0, () -> 0, () -> 0.3);
+        assist.schedule();
+        sim.cycles(3);
+        assertEquals(0.3, sim.drivetrain.turn(), 1e-9);
+        assist.cancel();
+        sim.cycles(3);
+        assertTrue("driver control must resume", driver.isScheduled());
+        assertEquals(0.5, sim.drivetrain.forward(), 1e-9);
+        driver.cancel();
     }
 
     @Test

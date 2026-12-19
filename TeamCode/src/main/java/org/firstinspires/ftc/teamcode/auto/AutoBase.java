@@ -50,6 +50,14 @@ public abstract class AutoBase extends LinearOpMode {
      */
     protected abstract Command buildRoutine(Robot robot, Consumer<Boolean> onDecided);
 
+    /**
+     * The walls and HIVES for the mirror camera, in the frame the routine's pose is in, or null
+     * to leave none. The planner overrides it with the field's alliance frame.
+     */
+    protected org.firstinspires.ftc.teamcode.vision.FieldMap mirrorFieldMap() {
+        return null;
+    }
+
     /** A line above the status, or null. {@link #started()} says whether the match began. */
     protected String header() {
         return null;
@@ -93,6 +101,8 @@ public abstract class AutoBase extends LinearOpMode {
                 Timeouts.command(AUTO_DEADLINE_MS),
                 Commands.waitUntil(robot.drive::localizationLost));
 
+        org.firstinspires.ftc.teamcode.vision.FieldMap fieldMap = mirrorFieldMap();
+        if (fieldMap != null) robot.mirror.setFieldMap(fieldMap);
         robot.follower.update();
         routine.schedule();
         startNanos = System.nanoTime();

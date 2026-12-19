@@ -34,7 +34,8 @@ import java.util.function.LongSupplier;
  *       tracker and the ball map. A frame is 20–50 ms old, so its capture time is already in the history.</li>
  * </ol>
  * Everything it exposes is then stable for phase 4. It writes nothing, requires nothing and never
- * schedules. Losing the camera costs nothing but the tracks and balls: nothing depends on them yet.
+ * schedules. Losing the camera costs the tracks and balls: the collect routines, the planner's floor
+ * balls and the TeleOp collect assist then find no target and fall back (to presets, or the sticks).
  *
  * <p>The {@link FieldMap} is in the pose's frame, so it depends on where the robot started. The
  * autos set it ({@link #setFieldMap}) before their routine starts; without one (TeleOp, whose pose
