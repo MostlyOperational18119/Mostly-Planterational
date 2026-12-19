@@ -56,6 +56,11 @@ public abstract class AutoMenuBase extends AutoBase {
     }
 
     @Override
+    protected AutoPaths.Side side() {
+        return options().get(selected).side;
+    }
+
+    @Override
     protected String header() {
         return started() ? "auto: " + options().get(selected).label
                 + (plan == null ? "" : "\nplan: " + plan) : menu();

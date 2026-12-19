@@ -29,10 +29,32 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     spin/spinFor/spinAt/off, atSpeed/readyToFeed
 │                     Battery.java — battery voltage, sampled every 100 ms (not bulk data)
 │                     Vision.java — HIVE CELL clusters relative to the robot; which CELL is up
+│                     Mirror.java — other robots (RobotTracker) and floor balls (BallMap) from
+│                     the mirror camera, placed with the pose at each frame's capture (Robot
+│                     calls track() after follower.update()); setFieldMap per start (autos:
+│                     AutoPaths.fieldMap); nearestCollectible(alliance, x, y)
 ├── vision/           VisionSource (interface) / LimelightSource (the only Limelight3A user)
 │                     VisionSample — LLResult reduced to per-tag robot-frame positions
 │                     ClusterFit — cluster centre from 2–4 of its tags; CellSighting
 │                     FieldFrame — FTC field frame (m, centre) ↔ Pedro (in, corner)
+│                     MirrorFrame — decodes the mirror camera's packed Python output (format v3:
+│                     floor balls, obstacles with edges to ~1°, red/blue ROBOT SIGN candidates
+│                     standing on obstacles, hopper) in image terms
+│                     MirrorSource / LimelightMirrorSource / MirrorSample — the mirror pipeline's
+│                     output; LimelightSource.ROLE picks APRILTAGS or MIRROR for our one Limelight
+│                     MirrorCalibration — mirror pixel radius → floor inches (measured table),
+│                     image angle → robot bearing (forward angle, mirror flip, camera offset);
+│                     ballDistance corrects for a ball's centre height with the dome height
+│                     FieldMap — walls + fixed structures (HIVES) as rectangles, pose's frame
+│                     RobotTracker — other robots from the camera's obstacles, no signs needed:
+│                     map vetoes structure, pieces re-joined in inches (a grey robot's corners
+│                     come as separate pieces), alpha-beta tracks (separate range/cross gains),
+│                     closing speed + time to contact; signs vote alliance.
+│                     Tracks are shown in telemetry; nothing acts on them yet
+│                     BallMap — piece map of floor balls in the pose's frame: kept while out of
+│                     view (behind a robot, mast mask, blind ring, beyond the 8 sent), dropped
+│                     after 3 misses in plain view or when we drive over it; nearestCollectible
+│                     = pollen or own nectar, clear of the opponent's. Nothing drives to it yet
 ├── field/            Cell.java — the four HIVE CELLS and their tag IDs (manual §9.9)
 │                     Alliance.java
 │                     FieldMap.java — the field in the alliance frame (x from the back wall,
@@ -45,7 +67,8 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     HubManager.java / LynxHubs.java (bulk-cache control)
 │                     LoopTimer.java, WriteGate.java, Timeouts.java, Fork.java
 │                     Aim.java — bearing / turn / distance to a goal, pure math
-│                     HeadingHistory.java — wall-clock-keyed headings for latency correction
+│                     PoseHistory.java — wall-clock-keyed poses: heading for latency correction,
+│                     whole pose for placing mirror frames
 │                     AimController.java — chassis aim law (P + kS, capped), Panels-tunable
 │                     ShotMap.java — launch speed by distance, interpolated measured table
 │                     RangeController.java — drives to the shooting distance on vision range
@@ -106,18 +129,31 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
                       command (a mismatch makes heading control spin), and straight-line drift
                       HardwareCheck.java — inventory and one-device testing for a new robot
 
+limelight/            mirror_pipeline.py — Limelight 3A Python pipeline for the omnidirectional
+                      mirror camera (paste into the Limelight UI; this copy is the source of truth).
+                      Obstacles (robots) start where the floor stops looking like floor, or where
+                      vertical edges start — they image as radial lines, so a robot the floor's
+                      colour, or facing us with its signs out of view, still shows.
+                      Output: 32 packed 24-bit integers, because LLResult.getPythonOutput() keeps
+                      only 32 — the format is in its docstring and MirrorFrame; change both.
+                      test_mirror_pipeline.py — synthetic-image tests (numpy + opencv-python-headless
+                      in a venv; see its docstring); `golden` prints MirrorFrameTest's input
+
 TeamCode/src/test/java/org/firstinspires/ftc/teamcode/
 ├── sim/              SimRobot (real Robot + Follower over fakes), SimDrivetrain,
 │                     SimLocalizer, SimForesight, FakeMotor, FakeVisionSource
 ├── util/             tier 1: WriteGate, LoopTimer, Timeouts, Aim, AimController,
-│                     HeadingHistory, ShotMap, RangeController
-├── vision/           tier 1: FieldFrame, ClusterFit
+│                     PoseHistory, ShotMap, RangeController
+├── vision/           tier 1: FieldFrame, ClusterFit, MirrorFrame (against the script's golden output),
+│                     MirrorCalibration, RobotTracker, BallMap (on MirrorWorld: rays cast against
+│                     simulated robots, walls and structures, balls in front of them, encoded as
+│                     the script would)
 ├── field/            tier 1: CellTest (tag IDs against the manual), FieldMapTest, RouterTest
 ├── auto/             tier 1: AutoPathsTest (park route clears the HIVE, ends in the zone),
 │                     PlannerAutosTest (init preview changes with the up CELL)
 │                     tier 2: BlueAutoMenuTest (every menu option builds and finishes)
 ├── subsystems/       tier 2: IntakeTest, TransferTest, OuttakeTest, DriveTest, VisionTest,
-│                     BatteryTest
+│                     BatteryTest, MirrorTest (pose at capture, stale/foreign frames, balls)
 ├── routines/         tier 1: PlannerTest; tier 2: TestRoutinesTest, ShootingRoutinesTest,
 │                     PlannedRoutineTest
 └── RobotTest.java    tier 2: aimError latency correction, phase timing
@@ -258,7 +294,7 @@ aim, Y held to aim, drive to range and shoot. The flywheel fires straight forwar
 CAD: `AimController.LAUNCH_DIRECTION = 0`, `LAUNCHER_LEFT_OFFSET_IN = 0`), so aiming points
 robot forward at the target. The gains are untuned starting points, live-editable in
 Panels. Vision lag (~30–50 ms) limits the gains. `Robot.aimError` corrects for it by
-subtracting the heading change since the frame's capture (`HeadingHistory`, wall-clock
+subtracting the heading change since the frame's capture (`PoseHistory`, wall-clock
 keyed like the Limelight's timestamps). It depends on the Pinpoint's heading; on
 `StubLocalizer` the change is always zero and the correction does nothing.
 
@@ -267,6 +303,13 @@ tag size **82 mm** — the black square, measured; matches the manual's 3.25 in)
 camera's mounting entered in the Limelight UI (front-right, pitched up 45°, yaw/roll 0) so
 robot-space z is height above the floor. The robot config must name it exactly `limelight`,
 or `LimelightSource` silently falls back to no camera and telemetry shows `OFFLINE`.
+
+**One Limelight, two jobs.** `LimelightSource.ROLE` (read at init) gives it to `Vision`
+(`APRILTAGS`, pipeline 0) or to `Mirror` (`MIRROR`, the Python pipeline at
+`LimelightMirrorSource.PIPELINE`, a placeholder 1). The other then reads `OFFLINE`. With the
+mirror, aiming falls back to the turn stick, until the AprilTags move to a webcam.
+`Mirror`'s calibration (`CALIBRATION_TABLE`, forward angle, flip, dome offset, `DOME_HEIGHT_IN`) is placeholders
+until the domes arrive.
 
 **`t6t_rs` does not follow Limelight's docs.** The docs say robot space is x forward / y
 right / z up; on our camera the values arrive in camera-style axes (x right / y down /

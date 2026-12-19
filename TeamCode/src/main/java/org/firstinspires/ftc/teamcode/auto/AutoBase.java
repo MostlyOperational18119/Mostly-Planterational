@@ -49,6 +49,14 @@ public abstract class AutoBase extends LinearOpMode {
      */
     protected abstract Command buildRoutine(Robot robot, Consumer<Boolean> onDecided);
 
+    /**
+     * Which start this auto runs from, once START is pressed, so the mirror camera's tracker
+     * knows where the walls and HIVES are; null if it isn't one of {@link AutoPaths}' starts.
+     */
+    protected AutoPaths.Side side() {
+        return null;
+    }
+
     /** A line above the status, or null. {@link #started()} says whether the match began. */
     protected String header() {
         return null;
@@ -92,6 +100,8 @@ public abstract class AutoBase extends LinearOpMode {
                 Timeouts.command(AUTO_DEADLINE_MS),
                 Commands.waitUntil(robot.drive::localizationLost));
 
+        AutoPaths.Side side = side();
+        if (side != null) robot.mirror.setFieldMap(AutoPaths.fieldMap(side));
         robot.follower.update();
         routine.schedule();
         startNanos = System.nanoTime();
