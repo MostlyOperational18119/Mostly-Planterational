@@ -43,3 +43,10 @@ dependencies {
 
     testImplementation 'junit:junit:4.13.2'
 }
+
+// Desktop only. Reuse the host test classpath, including the fake FTC devices.
+tasks.register('simulate', JavaExec) {
+    classpath = tasks.named('testDebugUnitTest', Test).get().classpath
+    mainClass = 'org.firstinspires.ftc.teamcode.sim.DesktopSim'
+    workingDir rootProject.file('simulation')
+}

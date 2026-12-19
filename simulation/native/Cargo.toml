@@ -1,0 +1,40 @@
+[package]
+name = "field-sim"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+clap = { version="4", features=["derive"] }
+csv = "1"
+ndarray = "0.16"
+ndarray-npy = "0.9"
+glow = "0.16"
+glam = "0.30"
+bytemuck = "1"
+tiny-skia = "0.11"
+libc = "0.2"
+
+[target.'cfg(target_os="macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
+objc2-game-controller = "0.3"
+sdl2 = {version="0.38", features=["bundled","static-link"],optional=true}
+font8x8 = {version="0.3",optional=true}
+
+[target.'cfg(not(target_os="macos"))'.dependencies]
+sdl2 = {version="0.38", features=["bundled","static-link"]}
+
+font8x8 = "0.3"
+
+[features]
+portable = ["dep:sdl2","dep:font8x8"]
+
+[build-dependencies]
+cc = "1"
+
+[profile.dev]
+opt-level = 1

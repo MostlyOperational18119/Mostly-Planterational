@@ -79,3 +79,11 @@ lint/generated/
 lint/outputs/
 lint/tmp/
 # lint/reports/
+
+# Private Onshape exports, including archives and external textures
+/simulation/cad/
+
+/simulation/.venv/
+/simulation/__pycache__/
+/simulation/runs/
+/simulation/mujoco/

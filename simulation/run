@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+export CMAKE_POLICY_VERSION_MINIMUM="${CMAKE_POLICY_VERSION_MINIMUM:-3.5}"
+if [ -z "${SIM_EXECUTABLE:-}" ]; then
+    if [ "${SIM_UI:-}" = sdl ]; then
+        cargo build -q --locked --manifest-path simulation/native/Cargo.toml --features portable
+    else
+        cargo build -q --locked --manifest-path simulation/native/Cargo.toml
+    fi
+    export SIM_EXECUTABLE="${CARGO_TARGET_DIR:-$PWD/simulation/native/target}/debug/field-sim"
+    case "$SIM_EXECUTABLE" in /*) ;; *) SIM_EXECUTABLE="$PWD/$SIM_EXECUTABLE" ;; esac
+    if [ -f "$SIM_EXECUTABLE.exe" ]; then SIM_EXECUTABLE="$SIM_EXECUTABLE.exe"; fi
+fi
+if [ "${1:-}" = replay ]; then
+    path="${2:-simulation/runs/out-back-measured.csv}"
+    case "$path" in /*) ;; *) path="$PWD/$path" ;; esac
+    cd simulation
+    exec "$SIM_EXECUTABLE" replay "$path"
+fi
+if [ -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ]; then
+    export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+fi
+exec ./gradlew -q :TeamCode:simulate --args="${*:-out-back}"

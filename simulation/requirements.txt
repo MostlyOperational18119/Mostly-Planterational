@@ -1,0 +1,6 @@
+DracoPy==2.2.0
+numpy==2.5.5
+scipy==1.18.1
+mujoco==4.1.0
+cadquery-ocp-novtk==8.0.1.1.0
+fast-simplification==0.2.0

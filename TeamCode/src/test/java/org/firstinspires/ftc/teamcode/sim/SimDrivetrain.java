@@ -32,10 +32,21 @@ public final class SimDrivetrain implements Drivetrain {
 
     private double forward, strafe, turn;
     private boolean manual;
+    private boolean brake = true;
+    boolean braking() { return brake; }
+    private final double[] applied = new double[4];
+    double wheel(int index) { return applied[index]; }
+    private double threshold = -1;
+
+    /** Desktop physics only. Keep the lightweight JVM command tests ideal. */
+    void useMotorCache(double powerThreshold) {
+        threshold = powerThreshold;
+    }
 
     @Override
     public void drive(DrivePowers powers, boolean manual) {
         this.manual = manual;
+        brake = manual; // Pedro Mecanum uses FLOAT for path following and BRAKE for manual.
         // Mecanum wheel powers are forward ± strafe ± turn; it scales them down together when
         // any exceeds 1, which caps |forward| + |strafe| + |turn| at 1.
         double sum = Math.abs(powers.forward()) + Math.abs(powers.strafe()) + Math.abs(powers.turn());
@@ -43,6 +54,19 @@ public final class SimDrivetrain implements Drivetrain {
         forward = powers.forward() * scale;
         strafe = powers.strafe() * scale;
         turn = powers.turn() * scale;
+        if (threshold >= 0) {
+            // Pedro revhub CachedMotor filters each normalized wheel independently.
+            double[] requested = wheels(powers);
+            for (int i = 0; i < applied.length; i++) {
+                double next = requested[i] * scale;
+                if (Math.abs(next - applied[i]) >= threshold
+                        || Math.signum(next) != Math.signum(applied[i])) applied[i] = next;
+            }
+            double fl = applied[0], fr = applied[1], bl = applied[2], br = applied[3];
+            forward = (fl + fr + bl + br) / 4;
+            strafe = (-fl + fr + bl - br) / 4;
+            turn = (-fl + fr - bl + br) / 4;
+        }
     }
 
     @Override
@@ -67,12 +91,15 @@ public final class SimDrivetrain implements Drivetrain {
 
     @Override
     public void stop() {
+        brake = true;
         forward = strafe = turn = 0;
+        java.util.Arrays.fill(applied, 0);
     }
 
     @Override
     public void stop(boolean brake) {
         stop();
+        this.brake = brake;
     }
 
     @Override
@@ -88,6 +115,11 @@ public final class SimDrivetrain implements Drivetrain {
         map.put("turn", turn);
         return map;
     }
+
+    // Normalised robot-frame commands before the unit-test speed model.
+    public double forward() { return forward; }
+    public double strafe() { return strafe; }
+    public double turn() { return turn; }
 
     // --- for SimLocalizer and assertions; robot frame ---
 
