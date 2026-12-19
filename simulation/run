@@ -21,4 +21,11 @@ fi
 if [ -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ]; then
     export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 fi
+if [ -n "${SIM_CLASSPATH:-}" ]; then
+    cd simulation
+    if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+        exec "$JAVA_HOME/bin/java" -cp "$SIM_CLASSPATH" org.firstinspires.ftc.teamcode.sim.DesktopSim "$@"
+    fi
+    exec java -cp "$SIM_CLASSPATH" org.firstinspires.ftc.teamcode.sim.DesktopSim "$@"
+fi
 exec ./gradlew -q :TeamCode:simulate --args="${*:-out-back}"

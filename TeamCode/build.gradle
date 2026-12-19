@@ -30,6 +30,7 @@ android {
     // upstream SDK files stay pristine. See the Testing section of CLAUDE.md.
     testOptions {
         unitTests.all {
+            maxParallelForks = Runtime.runtime.availableProcessors()
             testLogging {
                 events 'failed'
                 exceptionFormat 'full'
@@ -49,4 +50,18 @@ tasks.register('simulate', JavaExec) {
     classpath = tasks.named('testDebugUnitTest', Test).get().classpath
     mainClass = 'org.firstinspires.ftc.teamcode.sim.DesktopSim'
     workingDir rootProject.file('simulation')
+}
+
+// Writes the resolved desktop-simulator classpath so batch runners (check_runs.py, CI)
+// can invoke DesktopSim directly without paying Gradle startup on every scenario.
+tasks.register('simulateClasspath') {
+    def cp = tasks.named('testDebugUnitTest', Test).get().classpath
+    inputs.files(cp)
+    def outFile = layout.buildDirectory.file('simulate.classpath')
+    outputs.file(outFile)
+    doLast {
+        def f = outFile.get().asFile
+        f.parentFile.mkdirs()
+        f.text = cp.asPath
+    }
 }

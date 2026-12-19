@@ -1,15 +1,70 @@
 """End-to-end checks using the real Java controller. Run separately from unit tests."""
 
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
 import json
 import math
+import os
 import subprocess
+import sys
+import time
 import unittest
 from pathlib import Path
 
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+_CLASSPATH_READY = False
+
+# Schedule long full-auto runs first (LPT) so parallel workers finish together.
+_LONG_TESTS = (
+    "test_back_wall_false_success_is_detected",
+    "test_planner_audience_collects_before_second_feed",
+    "test_pickup_clearance_audience_delayed_odometry",
+    "test_pickup_clearance_scoring_delayed_odometry",
+    "test_planner_scoring_start",
+    "test_hive_recording",
+    "test_shoot_through_sdk",
+    "test_flower_blocks_direct_leg_but_detour_reaches_goal",
+    "test_intake_cycle",
+)
+
+
+def _ensure_sim_executable():
+    """Build field-sim once before fanning out when SIM_EXECUTABLE is not pre-set."""
+    if os.environ.get("SIM_EXECUTABLE"):
+        return
+    env = os.environ.copy()
+    env.setdefault("CMAKE_POLICY_VERSION_MINIMUM", "3.5")
+    cmd = ["cargo", "build", "-q", "--locked", "--manifest-path", str(HERE / "native/Cargo.toml")]
+    if env.get("SIM_UI") == "sdl":
+        cmd.extend(["--features", "portable"])
+    subprocess.run(cmd, cwd=ROOT, env=env, check=True)
+    target = Path(env.get("CARGO_TARGET_DIR") or (HERE / "native/target")) / "debug/field-sim"
+    if (target.with_suffix(".exe")).is_file():
+        target = target.with_suffix(".exe")
+    os.environ["SIM_EXECUTABLE"] = str(target.resolve())
+
+
+def _ensure_classpath():
+    """Resolve DesktopSim's classpath once so each run skips Gradle startup."""
+    global _CLASSPATH_READY
+    if _CLASSPATH_READY or os.environ.get("SIM_CLASSPATH"):
+        _CLASSPATH_READY = True
+        return
+    gradle = ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    env = os.environ.copy()
+    jbr = Path("/Applications/Android Studio.app/Contents/jbr/Contents/Home")
+    if jbr.is_dir():
+        env["JAVA_HOME"] = str(jbr)
+    subprocess.run(
+        [str(gradle), "-q", ":TeamCode:simulateClasspath"],
+        cwd=ROOT, env=env, check=True,
+    )
+    os.environ["SIM_CLASSPATH"] = (ROOT / "TeamCode/build/simulate.classpath").read_text().strip()
+    _CLASSPATH_READY = True
 
 
 def run(name, *args, label=None, expect_contact=False, delay_ms=0, scale=1):
@@ -195,24 +250,28 @@ class ControllerTest(unittest.TestCase):
             self.assertGreaterEqual(first - command, delay)
             self.assertLess(first - command, delay + 0.06)
 
-    def test_pickup_clearance_with_delayed_odometry(self):
+    def _check_pickup_clearance(self, start, scale):
+        label = f"pickup-{start}"
+        rows = run(
+            "auto", "--alliance", "red", "--start", start,
+            label=label, delay_ms=15, scale=scale,
+        )
+        path = HERE / "runs" / f"{label}-measured-15ms-{scale:g}x.json"
+        meta = json.loads(path.read_text())
+        flower = "far-flower" if start == "audience" else "flower"
+        self.check_planner_contacts(rows, meta["decisions"], flower)
+        self.assertTrue(meta["parked"])
+        self.assertEqual(meta["result"], "finished")
+        with np.load(path.with_suffix(".game.npz")) as data:
+            self.assertEqual(data["frames"][:, 2].max(), 4)
+
+    def test_pickup_clearance_audience_delayed_odometry(self):
         # A short reading pushed the lifting crossbar into the audience-side corner.
+        self._check_pickup_clearance("audience", 0.995)
+
+    def test_pickup_clearance_scoring_delayed_odometry(self):
         # A long reading moved the scoring start's roller off the back-wall line.
-        for start, scale in (("audience", 0.995), ("scoring", 1.005)):
-            with self.subTest(start=start):
-                label = f"pickup-{start}"
-                rows = run(
-                    "auto", "--alliance", "red", "--start", start,
-                    label=label, delay_ms=15, scale=scale,
-                )
-                path = HERE / "runs" / f"{label}-measured-15ms-{scale:g}x.json"
-                meta = json.loads(path.read_text())
-                flower = "far-flower" if start == "audience" else "flower"
-                self.check_planner_contacts(rows, meta["decisions"], flower)
-                self.assertTrue(meta["parked"])
-                self.assertEqual(meta["result"], "finished")
-                with np.load(path.with_suffix(".game.npz")) as data:
-                    self.assertEqual(data["frames"][:, 2].max(), 4)
+        self._check_pickup_clearance("scoring", 1.005)
 
     def test_shoot_through_sdk(self):
         rows = run("shoot", "--alliance", "blue", label="blue-shots")
@@ -306,5 +365,87 @@ class ControllerTest(unittest.TestCase):
         self.assertFalse(rows[-1]["contact"])
 
 
+def _run_case(method_name):
+    start = time.monotonic()
+    case = ControllerTest(method_name)
+    result = unittest.TestResult()
+    case.run(result)
+    return method_name, result, time.monotonic() - start
+
+
+def _main(argv=None):
+    default_jobs = int(os.environ.get("SIM_JOBS") or min(6, max(2, os.cpu_count() or 4)))
+    parser = argparse.ArgumentParser(description="Run end-to-end MuJoCo controller checks.")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Print each test as it finishes")
+    parser.add_argument("-j", "--jobs", type=int, default=default_jobs,
+                        help=f"Parallel worker count (default: {default_jobs})")
+    parser.add_argument("tests", nargs="*", help="Optional test method names to run")
+    args = parser.parse_args(argv)
+
+    loader = unittest.TestLoader()
+    all_names = loader.getTestCaseNames(ControllerTest)
+    if args.tests:
+        names = [t.split(".")[-1] for t in args.tests]
+        unknown = [n for n in names if n not in all_names]
+        if unknown:
+            parser.error(f"Unknown test(s): {', '.join(unknown)}")
+    else:
+        priority = {name: i for i, name in enumerate(_LONG_TESTS)}
+        names = sorted(all_names, key=lambda n: (priority.get(n, len(_LONG_TESTS)), n))
+
+    _ensure_sim_executable()
+    _ensure_classpath()
+    jobs = max(1, min(args.jobs, len(names)))
+    t0 = time.monotonic()
+    failures = []
+    errors = []
+
+    if jobs == 1:
+        outcomes = [_run_case(n) for n in names]
+    else:
+        outcomes = []
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            futs = [pool.submit(_run_case, n) for n in names]
+            for fut in as_completed(futs):
+                name, res, elapsed = fut.result()
+                outcomes.append((name, res, elapsed))
+                status = "ok" if res.wasSuccessful() else ("ERROR" if res.errors else "FAIL")
+                if args.verbose:
+                    print(f"{name} ... {status} ({elapsed:.1f}s)", file=sys.stderr, flush=True)
+                else:
+                    print("." if res.wasSuccessful() else ("E" if res.errors else "F"),
+                          end="", file=sys.stderr, flush=True)
+
+    if jobs == 1:
+        for name, res, elapsed in outcomes:
+            status = "ok" if res.wasSuccessful() else ("ERROR" if res.errors else "FAIL")
+            if args.verbose:
+                print(f"{name} ... {status} ({elapsed:.1f}s)", file=sys.stderr, flush=True)
+            else:
+                print("." if res.wasSuccessful() else ("E" if res.errors else "F"),
+                      end="", file=sys.stderr, flush=True)
+
+    for _, res, _ in outcomes:
+        failures.extend(res.failures)
+        errors.extend(res.errors)
+
+    if not args.verbose:
+        print(file=sys.stderr)
+    for label, items in (("ERROR", errors), ("FAIL", failures)):
+        for test, tb in items:
+            print("=" * 70, file=sys.stderr)
+            print(f"{label}: {test}", file=sys.stderr)
+            print("-" * 70, file=sys.stderr)
+            print(tb, file=sys.stderr)
+
+    elapsed = time.monotonic() - t0
+    print("-" * 70, file=sys.stderr)
+    print(f"Ran {len(names)} tests in {elapsed:.3f}s ({jobs} workers)", file=sys.stderr)
+    if failures or errors:
+        print(f"\nFAILED (failures={len(failures)}, errors={len(errors)})", file=sys.stderr)
+        sys.exit(1)
+    print("\nOK", file=sys.stderr)
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _main()
