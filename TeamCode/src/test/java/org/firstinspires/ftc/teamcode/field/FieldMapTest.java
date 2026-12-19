@@ -6,6 +6,8 @@ import static org.junit.Assert.assertTrue;
 
 import com.pedropathing.math.Pose;
 
+import org.firstinspires.ftc.teamcode.field.Alliance;
+import org.firstinspires.ftc.teamcode.field.Cell;
 import org.junit.Test;
 
 /** Tier 1: the field map's presets against the field and the rules. */
@@ -120,5 +122,17 @@ public class FieldMapTest {
         assertTrue("against the flower", FieldMap.hitsObstacle(new Pose(
                 flower.xMin + flower.width() / 2, flower.yMin - FieldMap.ROBOT_LENGTH_IN / 2 + 0.5,
                 Math.PI / 2)));
+    }
+
+    @Test
+    public void blueAllianceFrameSwapsPhysicalCellSides() {
+        assertEquals(Cell.RED_AUDIENCE, FieldMap.cellForSpot(Alliance.RED, Cell.Side.AUDIENCE));
+        assertEquals(Cell.RED_FAR, FieldMap.cellForSpot(Alliance.RED, Cell.Side.FAR));
+        assertEquals(Cell.BLUE_FAR, FieldMap.cellForSpot(Alliance.BLUE, Cell.Side.AUDIENCE));
+        assertEquals(Cell.BLUE_AUDIENCE, FieldMap.cellForSpot(Alliance.BLUE, Cell.Side.FAR));
+        for (Cell c : Cell.values()) {
+            assertEquals(c, FieldMap.cellForSpot(c.alliance, FieldMap.spotSideOf(c)));
+        }
+        assertEquals(null, FieldMap.spotSideOf(null));
     }
 }
