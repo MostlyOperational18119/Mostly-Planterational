@@ -53,7 +53,7 @@ public final class SimRobot {
     public final ForesightConfig foresight;
     public final Follower follower;
     public final Robot robot;
-    /** The simulated mirror camera, or null without a {@link MirrorWorld}. */
+    /** The simulated mirror camera, or null when disabled. */
     public final FakeMirrorSource mirrorCamera;
     private final MirrorWorld mirrorWorld;
     private long lastCaptureMs;
@@ -64,7 +64,7 @@ public final class SimRobot {
     }
 
     public SimRobot(Pose start, ForesightConfig foresight) {
-        this(start, foresight, null);
+        this(start, foresight, null, false);
     }
 
     /**
@@ -73,21 +73,25 @@ public final class SimRobot {
      * intake running.
      */
     public SimRobot(Pose start, MirrorWorld mirrorWorld) {
-        this(start, SimForesight.config(), mirrorWorld);
+        this(start, SimForesight.config(), mirrorWorld, false);
     }
 
-    private SimRobot(Pose start, ForesightConfig foresight, MirrorWorld mirrorWorld) {
+    SimRobot(Pose start, ForesightConfig foresight, boolean nativeMirror) {
+        this(start, foresight, null, nativeMirror);
+    }
+
+    private SimRobot(Pose start, ForesightConfig foresight, MirrorWorld mirrorWorld, boolean nativeMirror) {
         this.foresight = foresight;
         this.mirrorWorld = mirrorWorld;
         Scheduler.reset();
-        mirrorCamera = mirrorWorld == null ? null : new FakeMirrorSource();
+        mirrorCamera = mirrorWorld == null && !nativeMirror ? null : new FakeMirrorSource();
         if (mirrorCamera != null) mirrorCamera.online = true;
         follower = new Follower(localizer, drivetrain, new Foresight(foresight));
         robot = new Robot(HubManager.NONE, follower, battery, new Intake(intakeMotor.motor, intakeServo.servo, rampServo.servo),
                 new Transfer(transferMotor.motor), new Outtake(outtakeMotor.motor, battery::volts),
                 new OutGate(outGateServo.servo), new Vision(camera),
                 mirrorCamera == null ? Mirror.none()
-                        : new Mirror(mirrorCamera, mirrorWorld.cal, System::currentTimeMillis));
+                        : new Mirror(mirrorCamera, nativeMirror ? Mirror.calibration() : mirrorWorld.cal, System::currentTimeMillis));
         follower.setPose(start);
         follower.update();                  // as the OpModes do between init and the loop
     }

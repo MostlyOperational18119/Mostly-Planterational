@@ -8,9 +8,43 @@ import org.firstinspires.ftc.teamcode.field.Alliance;
 import org.firstinspires.ftc.teamcode.field.Cell;
 import org.firstinspires.ftc.teamcode.field.FieldMap;
 import org.firstinspires.ftc.teamcode.subsystems.Vision;
+import org.firstinspires.ftc.teamcode.subsystems.Mirror;
+import org.firstinspires.ftc.teamcode.vision.MirrorFrame;
 import org.junit.Test;
 
 public class SimPlannerTest {
+    // First native loose-lane capture, including the nearer opponent nectar.
+    static final int[] MIRROR = {
+            11600688, 10863591, 1, 458752, 614870, 6671187, 4197349, 10538205,
+            10358069, 10210709, 10079737, 4198542, 0, 0, 0, 0, 0, 4350239,
+            1848889, 9022048, 1842405, 641483, 2847997, 2740367, 4971669,
+            11135772, 6909153, 11305568, 11053489, 2624109, 13685157, 8931878
+    };
+
+    @Test public void nativeMirrorKeepsCaptureTimeAcrossOverlappingFrames() {
+        SimPlanner auto = new SimPlanner(Alliance.RED, FieldMap.Start.AUDIENCE, 10, 0, 40, true);
+        SimRobot sim = new SimRobot(auto.start, SimForesight.config(), true);
+        double[] v = new double[49];
+        for (int i = 0; i < MIRROR.length; i++) v[17 + i] = MIRROR[i];
+        auto.deliverMirror(sim, v, 100);
+        v[19]++;
+        auto.deliverMirror(sim, v, 125);
+        assertNull(sim.mirrorCamera.sample);
+        auto.deliverMirror(sim, new double[17], 141);
+        assertEquals(100, sim.mirrorCamera.sample.captureTimeMs());
+        MirrorFrame f = MirrorFrame.decode(sim.mirrorCamera.sample.pythonOutput);
+        assertEquals(1, f.frame);
+        assertEquals(7, f.obstacles.size());
+        assertEquals(265, Math.toDegrees(f.maskStartAngle), 0.001);
+        assertEquals(MirrorFrame.BallType.BLUE_NECTAR, f.balls.get(0).type);
+        assertEquals(MirrorFrame.BallType.POLLEN, f.balls.get(1).type);
+        assertEquals(24, Mirror.calibration().ballDistance(f.balls.get(1).radiusPx, 1.4), 0.06);
+        assertEquals(MirrorFrame.BallType.RED_NECTAR, f.balls.get(6).type);
+        auto.deliverMirror(sim, new double[17], 165);
+        assertEquals(125, sim.mirrorCamera.sample.captureTimeMs());
+        assertEquals(2, MirrorFrame.decode(sim.mirrorCamera.sample.pythonOutput).frame);
+    }
+
     @Test public void cameraDeliversTheCapturedPoseAfterProcessingAndHoldsItBetweenFrames() {
         SimPlanner auto = new SimPlanner(Alliance.RED, FieldMap.Start.AUDIENCE, 10, 15);
         SimRobot sim = new SimRobot(auto.start);

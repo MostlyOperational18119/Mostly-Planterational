@@ -75,6 +75,8 @@ def run(name, *args, label=None, expect_contact=False, delay_ms=0, scale=1):
     if delay_ms or scale != 1:
         cmd.extend(["--delay-ms", str(delay_ms), "--odom-scale", str(scale)])
         suffix = f"-{delay_ms:g}ms-{scale:g}x"
+    if "--mirror" in args:
+        suffix += "-loose" if "--loose" in args else "-mirror"
     result = subprocess.run(cmd, check=False, timeout=180, capture_output=True, text=True)
     if expect_contact:
         if result.returncode == 0 or "Contact detected: flower" not in result.stderr:
@@ -111,6 +113,28 @@ class ControllerTest(unittest.TestCase):
                 self.assertLessEqual(row["seconds"], rows[end]["seconds"] + grace, message)
                 start = onset.setdefault(obstacle, row["seconds"])
                 self.assertLessEqual(row["seconds"] - start, max_span, message)
+
+    def test_mirror_loose_pickups(self):
+        rows = run("auto", "--mirror", "--loose", "--mirror-ms", "25",
+                   "--mirror-delay-ms", "40", "--fail-on-contact", label="mirror")
+        meta = json.loads((HERE / "runs/mirror-measured-loose.json").read_text())
+        events = [event for _, event in meta["decisions"]]
+        targets = [event for event in events if "COLLECT_BALL" in event]
+        self.assertEqual(len(targets), 2, events)
+        self.assertIn("(POLLEN)", targets[0])
+        self.assertIn("(RED_NECTAR)", targets[1])
+        self.assertEqual(meta["result"], "finished")
+        self.assertEqual(meta["inventory"], [1, 1, 0])
+        self.assertFalse(any(row["contact"] for row in rows))
+        self.assertEqual(rows[-1]["active"], 0)
+        with np.load(HERE / "runs/mirror-measured-loose.game.npz") as data:
+            words = data["mirror"].astype(int)
+            self.assertEqual(set(words[0, 5:13] & 3), {0, 1, 2, 3})
+            self.assertGreater(words[-1, 2], 3)
+            self.assertEqual(data["frames"][-1, 2], 2)
+            # The closer blue nectar (first blue reserve nectar) stayed put.
+            xy = data["frames"][:, 3 + 51 * 3:5 + 51 * 3]
+            self.assertLess(np.max(np.linalg.norm(xy - [36, 128], axis=1)), 0.1)
 
     def test_intake_cycle(self):
         rows = run("intake", "--fail-on-contact")

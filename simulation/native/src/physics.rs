@@ -1,5 +1,6 @@
 //! Field coordinates are inches, MuJoCo coordinates are metres.
 mod drive;
+mod mirror;
 use crate::recording::Frame;
 use anyhow::{ensure, Context, Result};
 pub use drive::{chassis, load, Drive};
