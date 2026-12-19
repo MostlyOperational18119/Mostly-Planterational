@@ -5,6 +5,7 @@ import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.Scheduler;
 import com.pedropathing.ivy.commands.Commands;
 import com.pedropathing.ivy.groups.Groups;
+import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 
 import org.firstinspires.ftc.teamcode.Robot;
@@ -18,12 +19,12 @@ import org.firstinspires.ftc.teamcode.vision.CellSighting;
 import java.util.function.Consumer;
 
 /**
- * What every preload auto shares: refuse to run without Pedro, build the robot, wait out init,
+ * What every autonomous OpMode shares: refuse to run without Pedro, build the robot, wait out init,
  * run one routine inside the failure-containment race (§8.4), and report on the status line
  * what vision reads for the target and how the routine is going.
  *
  * <p>A subclass names its alliance and target CELL and builds its routine; everything else is
- * here. Build {@link AutoPaths} in {@link #onInit} (rule 6: never mid-routine).
+ * here.
  */
 public abstract class AutoBase extends LinearOpMode {
 
@@ -37,7 +38,7 @@ public abstract class AutoBase extends LinearOpMode {
 
     protected abstract Cell target();
 
-    /** Called once the robot exists, before init; build the {@link AutoPaths} this auto needs. */
+    /** Called once the robot exists, before init. */
     protected abstract void onInit(Robot robot);
 
     /** Called every init cycle, before {@code robot.initCycle()}. Nothing by default. */
@@ -48,14 +49,6 @@ public abstract class AutoBase extends LinearOpMode {
      * status line then shows the decision and the reading behind it.
      */
     protected abstract Command buildRoutine(Robot robot, Consumer<Boolean> onDecided);
-
-    /**
-     * Which start this auto runs from, once START is pressed, so the mirror camera's tracker
-     * knows where the walls and HIVES are; null if it isn't one of {@link AutoPaths}' starts.
-     */
-    protected AutoPaths.Side side() {
-        return null;
-    }
 
     /** A line above the status, or null. {@link #started()} says whether the match began. */
     protected String header() {
@@ -85,7 +78,7 @@ public abstract class AutoBase extends LinearOpMode {
                 .withTelemetry(PanelsTelemetry.INSTANCE.getTelemetry(), telemetry);
         robot.withStatus(() -> status(robot));
         onInit(robot);
-        robot.follower.setPose(AutoPaths.START);
+        robot.follower.setPose(Pose.zero());
 
         while (opModeInInit()) {
             onInitCycle();
@@ -100,8 +93,6 @@ public abstract class AutoBase extends LinearOpMode {
                 Timeouts.command(AUTO_DEADLINE_MS),
                 Commands.waitUntil(robot.drive::localizationLost));
 
-        AutoPaths.Side side = side();
-        if (side != null) robot.mirror.setFieldMap(AutoPaths.fieldMap(side));
         robot.follower.update();
         routine.schedule();
         startNanos = System.nanoTime();

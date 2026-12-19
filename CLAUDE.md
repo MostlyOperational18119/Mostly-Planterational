@@ -31,8 +31,7 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     Vision.java — HIVE CELL clusters relative to the robot; which CELL is up
 │                     Mirror.java — other robots (RobotTracker) and floor balls (BallMap) from
 │                     the mirror camera, placed with the pose at each frame's capture (Robot
-│                     calls track() after follower.update()); setFieldMap per start (autos:
-│                     AutoPaths.fieldMap); nearestCollectible(alliance, x, y)
+│                     calls track() after follower.update()); nearestCollectible(alliance, x, y)
 ├── vision/           VisionSource (interface) / LimelightSource (the only Limelight3A user)
 │                     VisionSample — LLResult reduced to per-tag robot-frame positions
 │                     ClusterFit — cluster centre from 2–4 of its tags; CellSighting
@@ -80,9 +79,8 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     procedures/ — AutoTune procedures, copied unchanged from the Quickstart
 ├── routines/         TestRoutines.java — routine trees as static factories (§8.2)
 │                     ShootingRoutines.java — aimAndShoot: aim on vision, then feed;
-│                     teleopShoot: hold-to-shoot (aim + drive to range + feed when ready)
-│                     shootIfUpThenPark / shootIfUp: rangeAndShoot the preload if the
-│                     target CELL is up, then park in the LOADING ZONE either way
+│                     teleopShoot: hold-to-shoot (aim + drive to range + feed when ready);
+│                     shootIfUp / rangeAndShoot: range and shoot if the target CELL is up
 │                     Planner.java — pure decision: shoot / collect at a preset pickup / park,
 │                     from pose, time left, pieces held (estimated) and which CELL is up
 │                     PlannedRoutine.java — runs the planner's steps, building each path when
@@ -90,37 +88,10 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 ├── auto/             TestAuto.java — "Test: Out and Back", step 5 of §10
 │                     AimAndShootAuto.java — "Test: Aim and Shoot", no localizer needed
 │                     TestPaths.java — TestAuto's Paths, built at init
-│                     RedPreloadAudienceAuto / BluePreloadAudienceAuto — "Red/Blue: Preload
-│                     Audience": from the Fig. 11-1 start, shoots 3 if the target CELL is up,
-│                     then parks (every preload auto is on AutoBase)
-│                     RedPreloadScoringAuto / BluePreloadScoringAuto — "Red/Blue: Preload
-│                     Scoring": from the scoring-side start, drive to the shooting spot, then
-│                     the same shoot-if-up and park (not yet driven on a field)
-│                     RedPreloadAndFieldAuto / BluePreloadAndFieldAuto — "Red/Blue: Preload +
-│                     Field": audience side, shoot the preload, collect 4, drive
-│                     round to the HIVE's far end (back 124, alliance 60) and shoot
-│                     them into its other CELL, then park (not yet driven on a field)
-│                     RedScoringWaitAuto / BlueAudienceWaitAuto — Side.SCORING: from the corner,
-│                     back 135 / alliance 9, drive to that same far-end spot, wait
-│                     WAIT_BEFORE_SHOOT_MS, shoot the preload into the CELL in front
-│                     (RED_FAR / BLUE_AUDIENCE) if up, park (driveToHiveThenWaitThenShoot)
-│                     BlueAutoMenu — "Blue: Auto Menu": picks a preset auto in init (dpad
-│                     up/down), each an Option naming its side and routine;
-│                     RedAutoMenu likewise. Both offer Preload + Field (AutoMenus) and
-│                     "2 tip" (ShootingRoutines.twoTipWithFlower): Preload + Field's two
-│                     shots, then turn at the far-end spot, ramp down (setFlower), collect
-│                     from the flower (far wall, 48 in from the alliance wall), back off, turn, shoot
-│                     the CELL in front again if still up (never chases the far one: ranging
-│                     on it drives into the HIVE), park. FLOWER_* positions are placeholders
-│                     Both menus end with two Planner options (audience start, scoring
-│                     corner): PlannedRoutine, pose set in FieldMap's frame (not yet driven)
-│                     RedPlannerAuto / BluePlannerAuto — "Red/Blue: Planner": the planner as
-│                     its own OpMode (PlannerAutoBase): start picked with dpad left/right in
-│                     init, which previews the first decision from what vision sees
-│                     (PlannerAutos.firstPlan); not yet driven
-│                     AutoPaths.java — every auto's Paths, from the manual's field drawings;
-│                     audience and scoring sides have their own start, approach and park,
-│                     each set shared by both alliances (the field is 180° symmetric)
+│                     AutoBase.java — shared autonomous lifecycle and failure containment
+│                     RedPlannerAuto / BluePlannerAuto — "Red/Blue: Planner": the planner
+│                     autonomous (PlannerAutoBase): start picked with dpad left/right in init,
+│                     previews the first decision from what vision sees (PlannerAutos.firstPlan)
 └── teleop/           DriveTeleOp.java — driver control on the loop contract; hold Y to shoot
                       ShotCalibration.java — measures the flywheel, records SHOT_POINTS
                       IntakeServoCalibration.java — tunes intake and ramp presets on the robot
@@ -149,9 +120,7 @@ TeamCode/src/test/java/org/firstinspires/ftc/teamcode/
 │                     simulated robots, walls and structures, balls in front of them, encoded as
 │                     the script would)
 ├── field/            tier 1: CellTest (tag IDs against the manual), FieldMapTest, RouterTest
-├── auto/             tier 1: AutoPathsTest (park route clears the HIVE, ends in the zone),
-│                     PlannerAutosTest (init preview changes with the up CELL)
-│                     tier 2: BlueAutoMenuTest (every menu option builds and finishes)
+├── auto/             tier 1: PlannerAutosTest (init preview changes with the up CELL)
 ├── subsystems/       tier 2: IntakeTest, TransferTest, OuttakeTest, DriveTest, VisionTest,
 │                     BatteryTest, MirrorTest (pose at capture, stale/foreign frames, balls)
 ├── routines/         tier 1: PlannerTest; tier 2: TestRoutinesTest, ShootingRoutinesTest,
