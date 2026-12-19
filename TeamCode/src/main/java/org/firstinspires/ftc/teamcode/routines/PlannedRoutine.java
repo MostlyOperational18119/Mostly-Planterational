@@ -17,10 +17,15 @@ import org.firstinspires.ftc.teamcode.field.Cell;
 import org.firstinspires.ftc.teamcode.field.FieldMap;
 import org.firstinspires.ftc.teamcode.field.GameRules;
 import org.firstinspires.ftc.teamcode.field.Router;
+import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
+import org.firstinspires.ftc.teamcode.subsystems.Mirror;
 import org.firstinspires.ftc.teamcode.util.Timeouts;
+import org.firstinspires.ftc.teamcode.vision.BallMap;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -37,8 +42,11 @@ import java.util.function.Consumer;
  * <ul>
  *   <li><b>The up CELL</b>: read from vision every cycle; whenever one is seen it is believed
  *       until the next shot, which may tip the HIVE.
- *   <li><b>What it holds</b>: the preload, plus each pickup's expected count, zero after a
- *       shot. Nothing on the robot counts pieces yet.
+ *   <li><b>What it holds</b>: the preload, plus each pickup's expected count and each floor
+ *       ball the chase saw collected, zero after a shot. Nothing on the robot counts pieces yet.
+ *   <li><b>Floor balls</b>: the mirror camera's mapped collectible balls, at each decision,
+ *       while the pose and the camera are good. A ball whose chase came back empty is skipped
+ *       until a ball is collected, so an unreachable one cannot be chosen over and over.
  * </ul>
  * Declares every mechanism as a requirement, so in TeleOp scheduling it would suspend driver
  * control, as any routine should.
@@ -116,7 +124,10 @@ public final class PlannedRoutine {
     public static double TURN_TO = 0.8;
 
     /** No more decisions than this, in case a step keeps ending without progress. */
-    public static int MAX_STEPS = 12;
+    public static int MAX_STEPS = 16;
+
+    /** A floor ball farther than a direct chase: the path stops this far short of it, inches. */
+    public static double BALL_APPROACH_IN = 20;
 
     private final Robot r;
     private final Alliance alliance;
@@ -132,6 +143,10 @@ public final class PlannedRoutine {
     /** Set by the shot's decision, read when the shot step ends. */
     private Boolean shot;
     private boolean missedPickup;
+    /** Floor balls the last {@link Planner.Kind#COLLECT_BALL} step collected. */
+    private int ballCollected;
+    /** Ball IDs whose chase came back empty, left out until a ball is collected. */
+    private final Set<Integer> skippedBalls = new HashSet<>();
     private boolean retreatBlocked;
     private String pickupResult = "";
 
@@ -215,6 +230,15 @@ public final class PlannedRoutine {
                         situation.held + plan.pickup.expected);
                 situation.pickups.remove(plan.pickup);
                 break;
+            case COLLECT_BALL:
+                if (ballCollected > 0) {
+                    situation.held = Math.min(GameRules.MAX_POSSESSION,
+                            situation.held + ballCollected);
+                    skippedBalls.clear();
+                } else {
+                    skippedBalls.add(plan.ball.id);
+                }
+                break;
             default:
                 break;
         }
@@ -226,8 +250,23 @@ public final class PlannedRoutine {
         if (seen != null) situation.up = seen.side;
     }
 
+    /** The mirror's collectible balls, when the pose and the camera can be trusted. */
+    private void mapBalls() {
+        situation.balls.clear();
+        if (!Constants.LOCALIZER_INSTALLED || r.drive.localizationLost()
+                || r.mirror.status() != Mirror.Status.TRACKING) return;
+        List<BallMap.Piece> pieces = r.mirror.balls();
+        for (BallMap.Piece p : pieces) {
+            if (skippedBalls.contains(p.id) || !BallMap.isCollectible(p, alliance, pieces)) continue;
+            situation.balls.add(new Planner.FloorBall(p.id, p.type, p.x(), p.y()));
+        }
+    }
+
     private void next(Consumer<String> onPlan) {
+        missedPickup = false;
+        ballCollected = 0;
         see();
+        mapBalls();
         situation.pose = r.drive.pose();
         situation.elapsedMs = (System.nanoTime() - startNanos) / 1e6;
         situation.deadlineMs = deadlineMs;
@@ -254,6 +293,7 @@ public final class PlannedRoutine {
     }
 
     private Command commandFor(Planner.Plan p) {
+        if (p.kind == Planner.Kind.COLLECT_BALL) return ballPickup(p);
         if (p.kind == Planner.Kind.COLLECT && !p.pickup.flower) {
             double budget = Planner.driveMs(p.route) + Planner.LINE_ALIGN_MS;
             return linePickup(r, p.route, p.pickup,
@@ -291,6 +331,59 @@ public final class PlannedRoutine {
                         PARK_TOLERANCE_IN, end -> {}),
                         Planner.driveMs(p.route) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS);
         }
+    }
+
+    /**
+     * A mapped floor ball: chased directly when it is near and in a clear straight line,
+     * otherwise a path along the planner's route that stops {@link #BALL_APPROACH_IN} short of
+     * it, facing it, and then the chase ({@link CollectRoutines#collectBall}), which follows the
+     * ball live as the map updates.
+     */
+    private Command ballPickup(Planner.Plan p) {
+        boolean direct = Planner.directChase(p.route);
+        Router.Route approach = direct ? null : approachRoute(p.route, BALL_APPROACH_IN);
+        double chaseIn = direct ? p.route.lengthIn
+                : approach.points.get(approach.points.size() - 1).distance(p.goal);
+        double chaseMs = chaseIn / Planner.CHASE_IN_PER_S * 1000 + Planner.BALL_COLLECT_MS;
+        Command chase = CollectRoutines.collectBall(r, alliance, p.ball.id,
+                chaseMs * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS,
+                n -> ballCollected = n, result -> pickupResult = "\n" + result);
+        if (direct) return chase;
+        return Groups.sequential(Timeouts.limit(r.drive.follow(path(approach)),
+                Planner.driveMs(approach) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS), chase);
+    }
+
+    /**
+     * {@code route} cut {@code shortIn} before its end, on its last leg (so the rest is a clear
+     * straight line to the ball), facing the end. Never shorter than the last waypoint, and
+     * moved back along the leg while the robot there would touch a HIVE or the flower.
+     */
+    static Router.Route approachRoute(Router.Route route, double shortIn) {
+        List<Pose> pts = new ArrayList<>(route.points);
+        Pose end = pts.remove(pts.size() - 1);
+        Pose before = pts.get(pts.size() - 1);
+        double leg = before.distance(end);
+        double heading = leg < 1e-6 ? end.heading()
+                : Math.atan2(end.y() - before.y(), end.x() - before.x());
+        double back = Math.min(shortIn, leg);
+        Pose stop = along(end, before, back, heading);
+        while (back < leg && FieldMap.hitsObstacle(stop)) {
+            back = Math.min(leg, back + 2);
+            stop = along(end, before, back, heading);
+        }
+        if (pts.size() > 1 && back >= leg) pts.remove(pts.size() - 1);   // the waypoint is the stop
+        pts.add(stop);
+        double length = 0;
+        for (int i = 1; i < pts.size(); i++) length += pts.get(i).distance(pts.get(i - 1));
+        return new Router.Route(pts, length);
+    }
+
+    /** The point {@code back} from {@code end} towards {@code toward}, at {@code heading}. */
+    private static Pose along(Pose end, Pose toward, double back, double heading) {
+        double d = end.distance(toward);
+        double f = d < 1e-6 ? 0 : back / d;
+        return new Pose(end.x() + (toward.x() - end.x()) * f,
+                end.y() + (toward.y() - end.y()) * f, heading);
     }
 
     /**

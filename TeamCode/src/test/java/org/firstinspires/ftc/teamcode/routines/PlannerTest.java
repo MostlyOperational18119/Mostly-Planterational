@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import org.firstinspires.ftc.teamcode.field.Cell;
 import org.firstinspires.ftc.teamcode.field.FieldMap;
 import org.firstinspires.ftc.teamcode.field.GameRules;
+import org.firstinspires.ftc.teamcode.vision.MirrorFrame;
 import org.junit.Test;
 
 /** Tier 1: the planner's decisions, one situation at a time. */
@@ -192,5 +193,134 @@ public class PlannerTest {
         Planner.Plan p = Planner.decide(s);
         assertEquals(p.toString(), Planner.Kind.SHOOT, p.kind);
         assertEquals(Cell.Side.FAR, p.spot.cell);
+    }
+
+    // --- floor balls from the mirror camera ---
+
+    private static Planner.FloorBall pollen(int id, double x, double y) {
+        return new Planner.FloorBall(id, MirrorFrame.BallType.POLLEN, x, y);
+    }
+
+    @Test
+    public void shortOfThePreloadItTopsUpFromANearbyBallFirst() {
+        Planner.Situation s = at(FieldMap.Start.AUDIENCE);
+        s.up = Cell.Side.AUDIENCE;
+        s.held = 2;
+        s.balls.add(pollen(7, 30, 84));
+        Planner.Plan p = Planner.decide(s);
+        assertEquals(Planner.Kind.COLLECT_BALL, p.kind);
+        assertEquals(7, p.ball.id);
+        assertTrue(p.why, p.why.startsWith("top up"));
+        assertTrue("a near, clear ball is chased directly", Planner.directChase(p.route));
+    }
+
+    @Test
+    public void aFarBallIsNoTopUp() {
+        Planner.Situation s = at(FieldMap.Start.AUDIENCE);
+        s.up = Cell.Side.AUDIENCE;
+        s.held = 2;
+        s.balls.add(pollen(7, 120, 20));
+        assertEquals(Planner.Kind.SHOOT, Planner.decide(s).kind);
+    }
+
+    @Test
+    public void thePreloadOrAFullLoadIsShotFirst() {
+        for (int held : new int[]{GameRules.PRELOAD_COUNT, GameRules.MAX_POSSESSION}) {
+            Planner.Situation s = at(FieldMap.Start.AUDIENCE);
+            s.up = Cell.Side.AUDIENCE;
+            s.held = held;
+            s.balls.add(pollen(7, 30, 84));
+            assertEquals("holding " + held, Planner.Kind.SHOOT, Planner.decide(s).kind);
+        }
+    }
+
+    @Test
+    public void aPresetPickupBeatsALooseBall() {
+        Planner.Situation s = at(FieldMap.Start.AUDIENCE);
+        s.held = 0;
+        s.elapsedMs = 4000;
+        s.balls.add(pollen(7, 30, 84));
+        Planner.Plan p = Planner.decide(s);
+        assertEquals(Planner.Kind.COLLECT, p.kind);
+        assertEquals("back-wall line", p.pickup.name);
+    }
+
+    @Test
+    public void withThePickupsGoneItCollectsTheCheapestFloorBall() {
+        Planner.Situation s = afterThePreload(6000);
+        s.pickups.clear();
+        s.balls.add(pollen(1, 40, 110));
+        s.balls.add(pollen(2, 26, 96));
+        Planner.Plan p = Planner.decide(s);
+        assertEquals(Planner.Kind.COLLECT_BALL, p.kind);
+        assertEquals(2, p.ball.id);
+        assertTrue(p.why, p.why.startsWith("room for 1"));
+    }
+
+    @Test
+    public void aBallBeyondAHiveIsRoutedRound() {
+        Planner.Situation s = afterThePreload(6000);
+        s.pickups.clear();
+        s.balls.add(pollen(3, 110, 84));        // past our HIVE's far end, in line with it
+        Planner.Plan p = Planner.decide(s);
+        assertEquals(Planner.Kind.COLLECT_BALL, p.kind);
+        assertTrue("goes round the HIVE", p.route.points.size() > 2);
+        assertFalse(Planner.directChase(p.route));
+        assertEquals(Planner.driveMs(p.route) + Planner.BALL_COLLECT_MS, p.ms, 1e-9);
+    }
+
+    @Test
+    public void withNoShotLeftItCarriesAFloorBallIntoTeleOp() {
+        Planner.Situation s = afterThePreload(20_000);
+        s.pickups.clear();
+        s.balls.add(pollen(4, 24, 100));
+        Planner.Plan p = Planner.decide(s);
+        assertEquals(Planner.Kind.COLLECT_BALL, p.kind);
+        assertTrue(p.why, p.why.startsWith("intake + park"));
+        assertTrue(p.ms + Planner.parkMs(p.goal) <= s.deadlineMs - s.elapsedMs);
+    }
+
+    @Test
+    public void withNoCellToShootAPresetCarryBeatsAFloorBallCarry() {
+        Planner.Situation s = afterThePreload(10_000);
+        s.likely = null;
+        s.notUp.add(Cell.Side.AUDIENCE);
+        s.notUp.add(Cell.Side.FAR);
+        s.balls.add(pollen(4, 24, 100));
+        Planner.Plan p = Planner.decide(s);
+        assertEquals(Planner.Kind.COLLECT, p.kind);
+    }
+
+    @Test
+    public void withNoCellToShootAndNoPickupsItCarriesAFloorBall() {
+        Planner.Situation s = afterThePreload(10_000);
+        s.likely = null;
+        s.notUp.add(Cell.Side.AUDIENCE);
+        s.notUp.add(Cell.Side.FAR);
+        s.pickups.clear();
+        s.balls.add(pollen(4, 24, 100));
+        Planner.Plan p = Planner.decide(s);
+        assertEquals(Planner.Kind.COLLECT_BALL, p.kind);
+        assertTrue(p.why, p.why.startsWith("intake + park"));
+    }
+
+    @Test
+    public void unreachableBallsAreNeverChosen() {
+        Planner.Situation s = afterThePreload(6000);
+        s.pickups.clear();
+        s.balls.add(pollen(5, 70, 85));         // under our HIVE
+        s.balls.add(pollen(6, -3, 60));         // off the field
+        assertEquals(Planner.Kind.PARK, Planner.decide(s).kind);
+    }
+
+    @Test
+    public void aFullRobotLeavesFloorBallsAlone() {
+        Planner.Situation s = afterThePreload(6000);
+        s.pickups.clear();
+        s.held = GameRules.MAX_POSSESSION;
+        s.notUp.add(Cell.Side.AUDIENCE);
+        s.notUp.add(Cell.Side.FAR);
+        s.balls.add(pollen(2, 26, 96));
+        assertEquals(Planner.Kind.PARK, Planner.decide(s).kind);
     }
 }

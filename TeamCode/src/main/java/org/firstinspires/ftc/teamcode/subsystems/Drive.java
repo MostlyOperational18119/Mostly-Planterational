@@ -18,6 +18,7 @@ import org.firstinspires.ftc.teamcode.util.Subsystem;
 
 import java.util.function.Consumer;
 import java.util.function.DoubleSupplier;
+import java.util.function.Supplier;
 
 /**
  * The drivetrain, as a requirable token wrapped around Pedro's {@link Follower}.
@@ -50,8 +51,8 @@ public class Drive implements Subsystem {
     private final Follower follower;
 
     // --- setpoints, mutated by commands in phase 4 ---
-    private boolean teleopEnabled;
-    private double forward, strafe, turn;
+    /** The manual drive vector, or null when no manual command owns the drive. */
+    private DrivePowers manualPowers;
     private boolean robotCentric = true;
 
     public Drive(Follower follower) {
@@ -65,13 +66,14 @@ public class Drive implements Subsystem {
 
     @Override
     public void write() {
-        if (teleopEnabled) {
+        if (manualPowers != null) {
             // Re-asserted every cycle rather than once in a command's start(): the Scheduler
             // resumes a SUSPENDed command without calling start() again, and a path command
             // that ran in between will have taken the follower out of manual mode.
             follower.manual(robotCentric
-                    ? new DrivePowers(forward, strafe, turn)
-                    : ManualDrive.fieldCentric(forward, strafe, turn, follower.pose().heading()));
+                    ? manualPowers
+                    : ManualDrive.fieldCentric(manualPowers.forward(), manualPowers.strafe(),
+                            manualPowers.turn(), follower.pose().heading()));
         } else if (follower.manual()) {
             // Driver control ended and nothing else took the drive: stop, so the robot does not
             // coast on a stale drive vector. A path started this cycle has already left manual
@@ -90,7 +92,7 @@ public class Drive implements Subsystem {
 
     @Override
     public void stop() {
-        teleopEnabled = false;
+        manualPowers = null;
         follower.stop();
         // The OpMode is exiting, so there is no next follower.update() to apply the stop.
         follower.drivetrain.stop();
@@ -249,22 +251,47 @@ public class Drive implements Subsystem {
         return driveCommand(forward, strafe, turn, robotCentric, () -> {});
     }
 
+    /**
+     * {@link #teleopDrive(DoubleSupplier, DoubleSupplier, DoubleSupplier, boolean)} from one
+     * vector supplier, so an assist can compute all three axes together each cycle.
+     */
+    public CommandBuilder teleopDrive(Supplier<DrivePowers> powers, boolean robotCentric) {
+        return manualDrive(powers, robotCentric, () -> {})
+                .setInterruptedBehavior(InterruptedBehavior.SUSPEND);
+    }
+
+    /**
+     * Continuous robot-centric power for automated routines, in Pedro's forward / left / CCW
+     * convention. Unlike {@link #teleopDrive} it <em>ends</em> when interrupted rather than
+     * suspending, so it is safe inside command groups. Never finishes: bound it with the
+     * enclosing routine.
+     */
+    public CommandBuilder robotCentric(DoubleSupplier forward, DoubleSupplier strafe,
+                                       DoubleSupplier turn) {
+        return manualDrive(() -> new DrivePowers(forward.getAsDouble(), strafe.getAsDouble(),
+                turn.getAsDouble()), true, () -> {});
+    }
+
     /** {@link #teleopDrive}, running {@code onStart} each time the command starts. */
     private CommandBuilder driveCommand(DoubleSupplier forward, DoubleSupplier strafe,
                                         DoubleSupplier turn, boolean robotCentric,
                                         Runnable onStart) {
+        return manualDrive(() -> new DrivePowers(forward.getAsDouble(), strafe.getAsDouble(),
+                turn.getAsDouble()), robotCentric, onStart)
+                .setInterruptedBehavior(InterruptedBehavior.SUSPEND);
+    }
+
+    /** Manual power from {@code powers} each cycle while scheduled; {@code onStart} at start. */
+    private CommandBuilder manualDrive(Supplier<DrivePowers> powers, boolean robotCentric,
+                                       Runnable onStart) {
         return Command.build()
                 .setStart(onStart)
                 .setExecute(() -> {
-                    this.teleopEnabled = true;
-                    this.forward = forward.getAsDouble();
-                    this.strafe = strafe.getAsDouble();
-                    this.turn = turn.getAsDouble();
+                    this.manualPowers = powers.get();
                     this.robotCentric = robotCentric;
                 })
                 .setDone(() -> false)
-                .setEnd(endCondition -> this.teleopEnabled = false)
-                .setInterruptedBehavior(InterruptedBehavior.SUSPEND)
+                .setEnd(endCondition -> this.manualPowers = null)
                 .requiring(this);
     }
 }

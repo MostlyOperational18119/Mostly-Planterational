@@ -9,11 +9,15 @@ import com.pedropathing.ivy.Scheduler;
 import org.firstinspires.ftc.teamcode.Robot;
 import org.firstinspires.ftc.teamcode.subsystems.Battery;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
+import org.firstinspires.ftc.teamcode.subsystems.Mirror;
 import org.firstinspires.ftc.teamcode.subsystems.OutGate;
 import org.firstinspires.ftc.teamcode.subsystems.Outtake;
 import org.firstinspires.ftc.teamcode.subsystems.Transfer;
 import org.firstinspires.ftc.teamcode.subsystems.Vision;
 import org.firstinspires.ftc.teamcode.util.HubManager;
+import org.firstinspires.ftc.teamcode.vision.BallMap;
+import org.firstinspires.ftc.teamcode.vision.MirrorSample;
+import org.firstinspires.ftc.teamcode.vision.MirrorWorld;
 
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.BooleanSupplier;
@@ -30,6 +34,8 @@ public final class SimRobot {
 
     /** Nominal loop period. Physics runs on real time, so this paces the test, not the sim. */
     private static final long LOOP_NANOS = 2_000_000L;
+    private static final long MIRROR_FRAME_MS = 25;
+    private static final long MIRROR_LATENCY_MS = 20;
 
     public final SimDrivetrain drivetrain = new SimDrivetrain();
     public final SimLocalizer localizer = new SimLocalizer(drivetrain);
@@ -47,25 +53,69 @@ public final class SimRobot {
     public final ForesightConfig foresight;
     public final Follower follower;
     public final Robot robot;
+    /** The simulated mirror camera, or null without a {@link MirrorWorld}. */
+    public final FakeMirrorSource mirrorCamera;
+    private final MirrorWorld mirrorWorld;
+    private long lastCaptureMs;
+    private MirrorSample pendingFrame;
 
     public SimRobot(Pose start) {
         this(start, SimForesight.config());
     }
 
     public SimRobot(Pose start, ForesightConfig foresight) {
+        this(start, foresight, null);
+    }
+
+    /**
+     * With a mirror camera looking at {@code mirrorWorld}: a frame every 25 ms, delivered 20 ms
+     * after capture, and the world's balls removed when the robot drives over them with the
+     * intake running.
+     */
+    public SimRobot(Pose start, MirrorWorld mirrorWorld) {
+        this(start, SimForesight.config(), mirrorWorld);
+    }
+
+    private SimRobot(Pose start, ForesightConfig foresight, MirrorWorld mirrorWorld) {
         this.foresight = foresight;
+        this.mirrorWorld = mirrorWorld;
         Scheduler.reset();
+        mirrorCamera = mirrorWorld == null ? null : new FakeMirrorSource();
+        if (mirrorCamera != null) mirrorCamera.online = true;
         follower = new Follower(localizer, drivetrain, new Foresight(foresight));
         robot = new Robot(HubManager.NONE, follower, battery, new Intake(intakeMotor.motor, intakeServo.servo, rampServo.servo),
                 new Transfer(transferMotor.motor), new Outtake(outtakeMotor.motor, battery::volts),
-                new OutGate(outGateServo.servo), new Vision(camera));
+                new OutGate(outGateServo.servo), new Vision(camera),
+                mirrorCamera == null ? Mirror.none()
+                        : new Mirror(mirrorCamera, mirrorWorld.cal, System::currentTimeMillis));
         follower.setPose(start);
         follower.update();                  // as the OpModes do between init and the loop
     }
 
     public void cycle() {
+        if (pendingFrame != null && System.currentTimeMillis() >= pendingFrame.parsedAtMs) {
+            mirrorCamera.sample = pendingFrame;
+            pendingFrame = null;
+        }
         robot.cycle();
+        if (mirrorWorld != null) captureMirrorFrame();
         LockSupport.parkNanos(LOOP_NANOS);
+    }
+
+    private void captureMirrorFrame() {
+        Pose pose = pose();
+        if (intakeMotor.power() > 0) {
+            mirrorWorld.balls.removeIf(ball -> Math.hypot(ball[0] - pose.x(), ball[1] - pose.y())
+                    <= BallMap.OUR_RADIUS_IN);
+        }
+        // Captured after the cycle recorded this pose; delivered later, with its wall-clock
+        // capture time recovered from the latency, as the Limelight's are.
+        long now = System.currentTimeMillis();
+        if (now - lastCaptureMs >= MIRROR_FRAME_MS) {
+            pendingFrame = new MirrorSample(mirrorWorld.output(pose), now + MIRROR_LATENCY_MS,
+                    MIRROR_LATENCY_MS);
+            lastCaptureMs = now;
+        }
     }
 
     /** Cycles until {@code condition} holds or {@code timeoutMs} of wall time passes.

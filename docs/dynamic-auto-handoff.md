@@ -15,7 +15,7 @@ where things are on the field, and decides at each step what to do next.
 | `field/FieldMap.java` | The field in the **alliance frame**: x = inches from the back wall, y = 144 − inches from the alliance wall. It is one map for both alliances, because blue's field is red's turned 180°. It holds both HIVES as keep-outs, the LOADING ZONE, the two starts, a shooting spot for each CELL, the pickups (back-wall line, near flower against the alliance wall, far flower), the park spot and the robot's size. |
 | `field/GameRules.java` | The rules the decisions check: the 30 s clock, possession limit 4, preload 3, PARK. It also lists rules not yet encoded, which a TeleOp planner will need. |
 | `field/Router.java` | Routes around both HIVEs and the alliance-wall flower. The flower gets 3 in of extra clearance beyond the normal 2 in turning margin. The final intentional flower pickup uses a separate straight drive. |
-| `routines/Planner.java` | A pure decision function. **Shoot** if it holds pollen and can reach a spot for a CELL that may be up, shoot and still park. Prefer a **collection** that leaves time to shoot and park. If none fits, try the quickest pickup within the possession limit, reserving time to park from its endpoint. Otherwise **park**. |
+| `routines/Planner.java` | A pure decision function. **Shoot** if it holds pollen and can reach a spot for a CELL that may be up, shoot and still park. Prefer a **collection** that leaves time to shoot and park. If none fits, try the quickest pickup within the possession limit, reserving time to park from its endpoint. Otherwise **park**. With floor balls mapped by the mirror camera it also tops up from a near ball before shooting a short load, falls back to the cheapest floor ball once the preset pickups are done, and carries one into TeleOp when no preset carry fits; with none mapped the plan is unchanged. |
 | `routines/PlannedRoutine.java` | The Ivy command that carries out the plan. It asks the planner, runs that step, updates what it knows (the up CELL from vision, pieces held), and asks again. It builds each path when it decides (CLAUDE.md rule 6's one exception), and never turns within a robot radius of a wall. |
 | `auto/AutoOption`, `AutoMenus`, `AutoMenuBase` | Two **Planner** options at the end of both menus, one for each start. The follower's pose is set in `FieldMap`'s frame at START. The fixed autos are unchanged and still the defaults. |
 
@@ -93,12 +93,15 @@ Where to place the robot for each start, drawn to scale:
 - **The follower ends a little short of the final heading** in the sim (about 12° on a 180°
   turn). Aiming takes the rest before any shot.
 - **The fixed autos' starts** are 1–2 in off `FieldMap`'s: they assumed an 18 in robot.
+- **Floor balls** need the mirror camera (`LimelightSource.ROLE = MIRROR`), whose
+  calibration waits for the domes; until then `Situation.balls` stays empty. A ball within
+  about `CollectRoutines.LOOKAHEAD_IN` of a HIVE's edge is tried once, stopped by the
+  obstacle guard, and skipped. Tracked robots are not keep-outs yet.
 
 ## Next steps
 
-- After Meet 2, the mirror camera: collect from its ball map (`feat/mirror-pipeline`:
-  `BallMap`, `CollectRoutines`) instead of preset pickups, and treat tracked robots as
-  keep-outs in `Router`.
+- The mirror camera: floor balls are planned and collected (`CollectRoutines.collectBall`);
+  still to do: treat tracked robots as keep-outs in `Router`.
 - A TeleOp planner. First encode the rules `GameRules` lists as not yet checked: endgame
   length, own-alliance nectar only, what counts as possession, contact penalties. Then keep
   the rule that any stick input hands control back to the driver.

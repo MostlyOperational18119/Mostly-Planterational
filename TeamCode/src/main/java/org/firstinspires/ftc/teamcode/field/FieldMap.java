@@ -268,6 +268,34 @@ public final class FieldMap {
         return p.x() >= r && p.x() <= FIELD_IN - r && p.y() >= r && p.y() <= FIELD_IN - r;
     }
 
+    /**
+     * The same field for the mirror camera's tracker and ball map ({@code Mirror.setFieldMap}):
+     * the walls and both HIVES, in this alliance frame, which is the planner's pose frame.
+     */
+    public static org.firstinspires.ftc.teamcode.vision.FieldMap mirrorFieldMap() {
+        org.firstinspires.ftc.teamcode.vision.FieldMap map =
+                new org.firstinspires.ftc.teamcode.vision.FieldMap(0, 0, FIELD_IN, FIELD_IN);
+        for (Box b : KEEP_OUT) map = map.withStructure(b.xMin, b.yMin, b.xMax, b.yMax);
+        return map;
+    }
+
+    /**
+     * Whether a floor ball at (x, y) could be collected: on the field, and not on or under a
+     * HIVE or the alliance-wall flower's base.
+     */
+    public static boolean ballReachable(double x, double y) {
+        if (!(x > 0 && x < FIELD_IN && y > 0 && y < FIELD_IN)) return false;   // NaN too
+        for (Box b : KEEP_OUT) if (b.contains(x, y)) return false;
+        return !nearFlower().contains(x, y);
+    }
+
+    /** Whether the robot's footprint at {@code p} overlaps a HIVE or the alliance-wall flower. */
+    public static boolean hitsObstacle(Pose p) {
+        Box f = footprint(p);
+        for (Box b : KEEP_OUT) if (f.overlaps(b)) return true;
+        return f.overlaps(nearFlower());
+    }
+
     /** An axis-aligned box in the alliance frame. */
     public static final class Box {
         public final double xMin, xMax, yMin, yMax;

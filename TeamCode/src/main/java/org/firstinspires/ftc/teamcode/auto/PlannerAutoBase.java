@@ -79,6 +79,12 @@ public abstract class PlannerAutoBase extends AutoBase {
                 p -> plan = p);
     }
 
+    /** The planner's pose is in the field's alliance frame, so the mirror's map is too. */
+    @Override
+    protected org.firstinspires.ftc.teamcode.vision.FieldMap mirrorFieldMap() {
+        return FieldMap.mirrorFieldMap();
+    }
+
     @Override
     protected String header() {
         if (started()) return "planner from " + start + (plan == null ? "" : "\nplan: " + plan);
