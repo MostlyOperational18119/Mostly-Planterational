@@ -526,11 +526,15 @@ command runs the team’s JVM suite.
 
 ### Continuous integration
 
-The Robot simulation workflow runs these checks on Ubuntu 24.04 for pushes,
-pull requests and manual runs. It uses the measured body without private CAD.
-On failure, download the `simulation-runs` artifact within seven days and
-extract it into `simulation/runs/`. Keep the CSV, JSON and game NPZ together,
-then run e.g. `./simulation/run replay simulation/runs/auto-red-audience-measured.csv`.
+The Robot simulation workflow runs three parallel jobs on Ubuntu 24.04 (JVM unit
+tests, simulator Python tests, and MuJoCo end-to-end checks) on pushes to
+`master`, pull requests and manual runs, cancelling superseded PR runs. It uses
+the measured body without private CAD. `check_runs.py` resolves the Java
+classpath once via `:TeamCode:simulateClasspath` and runs scenarios in parallel
+(use `-j 1` for serial execution). On failure, download the `simulation-runs`
+artifact within seven days and extract it into `simulation/runs/`. Keep the CSV,
+JSON and game NPZ together, then run e.g.
+`./simulation/run replay simulation/runs/auto-red-audience-measured.csv`.
 
 The four planner scenarios check recorded contacts after the run so that a
 known contact cannot hide failures in pickup, shooting or parking. The solid
