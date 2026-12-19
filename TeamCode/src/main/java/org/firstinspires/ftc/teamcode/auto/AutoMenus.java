@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.auto;
 
+import org.firstinspires.ftc.teamcode.field.FieldMap;
 import org.firstinspires.ftc.teamcode.routines.ShootingRoutines;
 
 import java.util.Arrays;
@@ -47,7 +48,11 @@ final class AutoMenus {
                     (r, alliance, target, p, d) -> ShootingRoutines.twoTipWithFlower(r,
                             alliance, target, p.fieldTurned, p.toFieldEnd, p.toFieldShoot,
                             p.fieldShoot, p.flowerTurned, p.toFlower, p.fromFlower,
-                            p.toParkFromField, d))));
+                            p.toParkFromField, d)),
+            AutoOption.planned("Blue Planner: audience start (back on wall, 3rd TILE)",
+                    FieldMap.Start.AUDIENCE),
+            AutoOption.planned("Blue Planner: scoring corner (shooter to far wall)",
+                    FieldMap.Start.SCORING)));
 
     static final List<AutoOption> RED = Collections.unmodifiableList(Arrays.asList(
             new AutoOption("Red Scoring: move to audience wall, shoot, park",
@@ -75,5 +80,9 @@ final class AutoMenus {
                     (r, alliance, target, p, d) -> ShootingRoutines.twoTipWithFlower(r,
                             alliance, target, p.fieldTurned, p.toFieldEnd, p.toFieldShoot,
                             p.fieldShoot, p.flowerTurned, p.toFlower, p.fromFlower,
-                            p.toParkFromField, d))));
+                            p.toParkFromField, d)),
+            AutoOption.planned("Red Planner: audience start (back on wall, 3rd TILE)",
+                    FieldMap.Start.AUDIENCE),
+            AutoOption.planned("Red Planner: scoring corner (shooter to far wall)",
+                    FieldMap.Start.SCORING)));
 }

@@ -14,7 +14,7 @@ import java.util.function.Consumer;
  * Red alliance, scoring side ({@link AutoPaths.Side#SCORING}'s poses).
  * Starts in the corner: robot centre 135 in from the back wall and 9 in from the alliance
  * wall; drives out to the shooting spot past the HIVE's far end
- * ({@link AutoPaths#fieldShoot}, back 120 / alliance 60, the one the Preload + Field autos
+ * ({@link AutoPaths#fieldShoot}, back 124 / alliance 60, the one the Preload + Field autos
  * use), turning on the way to face the HIVE; waits {@code ShootingRoutines.WAIT_BEFORE_SHOOT_MS}
  * there; shoots the preload into the red HIVE's FAR CELL, the one in front of it from
  * there, if vision sees it facing up; then parks in the red LOADING ZONE whether it shot or not.

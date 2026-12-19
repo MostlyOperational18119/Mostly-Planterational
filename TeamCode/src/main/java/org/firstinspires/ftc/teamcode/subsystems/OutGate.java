@@ -31,9 +31,9 @@ import org.firstinspires.ftc.teamcode.util.WriteGate;
 public class OutGate implements Subsystem {
 
     // Panels-editable; read when a command starts, so an edit applies on the next shot.
-    // Swapped from the first figures (closed 0.5, open 0.76): on the robot 0.5 left it open.
-    public static double CLOSED_POSITION = 0.76;
-    public static double OPEN_POSITION = 0.5;
+    // Replacement gate servo calibrated with Calibrate: Outtake Gate.
+    public static double CLOSED_POSITION = 0.74;
+    public static double OPEN_POSITION = 0.9;
 
     private final Servo servo;
     private final WriteGate positionGate = new WriteGate(WriteGate.SERVO_POSITION);

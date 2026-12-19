@@ -43,9 +43,9 @@ public class Transfer implements Subsystem {
     private static final DcMotorSimple.Direction DIRECTION = DcMotorSimple.Direction.FORWARD;
 
     // Panels-editable; a command reads them when it starts, so an edit applies on the next press.
-    public static double FEED_POWER = 0.75;
+    public static double FEED_POWER = 0.65;
     /** Always running, with no command: holds pollen against the closed gate. */
-    public static double IDLE_POWER = 0.3;
+    public static double IDLE_POWER = 0.1;
     public static double REVERSE_POWER = -0.6;
 
     private final DcMotorEx motor;

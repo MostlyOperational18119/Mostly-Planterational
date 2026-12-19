@@ -35,6 +35,12 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     FieldFrame — FTC field frame (m, centre) ↔ Pedro (in, corner)
 ├── field/            Cell.java — the four HIVE CELLS and their tag IDs (manual §9.9)
 │                     Alliance.java
+│                     FieldMap.java — the field in the alliance frame (x from the back wall,
+│                     y = 144 − from the alliance wall; one map for both alliances): HIVES as
+│                     keep-outs, LOADING ZONE, starts, shot spots, pickups, park; robot size
+│                     GameRules.java — rules decisions check (clock, possession limit 4,
+│                     preload, PARK); lists the rules still to encode for a TeleOp planner
+│                     Router.java — shortest route round the HIVES (grown by the robot's radius)
 ├── util/             Subsystem.java (the periodic hook Ivy lacks)
 │                     HubManager.java / LynxHubs.java (bulk-cache control)
 │                     LoopTimer.java, WriteGate.java, Timeouts.java, Fork.java
@@ -54,6 +60,10 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     teleopShoot: hold-to-shoot (aim + drive to range + feed when ready)
 │                     shootIfUpThenPark / shootIfUp: rangeAndShoot the preload if the
 │                     target CELL is up, then park in the LOADING ZONE either way
+│                     Planner.java — pure decision: shoot / collect at a preset pickup / park,
+│                     from pose, time left, pieces held (estimated) and which CELL is up
+│                     PlannedRoutine.java — runs the planner's steps, building each path when
+│                     it decides; never turns within a robot radius of a wall
 ├── auto/             TestAuto.java — "Test: Out and Back", step 5 of §10
 │                     AimAndShootAuto.java — "Test: Aim and Shoot", no localizer needed
 │                     TestPaths.java — TestAuto's Paths, built at init
@@ -65,7 +75,7 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     the same shoot-if-up and park (not yet driven on a field)
 │                     RedPreloadAndFieldAuto / BluePreloadAndFieldAuto — "Red/Blue: Preload +
 │                     Field": audience side, shoot the preload, collect 4, drive
-│                     round to the HIVE's far end (back 120, alliance 60) and shoot
+│                     round to the HIVE's far end (back 124, alliance 60) and shoot
 │                     them into its other CELL, then park (not yet driven on a field)
 │                     RedScoringWaitAuto / BlueAudienceWaitAuto — Side.SCORING: from the corner,
 │                     back 135 / alliance 9, drive to that same far-end spot, wait
@@ -79,6 +89,12 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     from the flower (far wall, 48 in from the alliance wall), back off, turn, shoot
 │                     the CELL in front again if still up (never chases the far one: ranging
 │                     on it drives into the HIVE), park. FLOWER_* positions are placeholders
+│                     Both menus end with two Planner options (audience start, scoring
+│                     corner): PlannedRoutine, pose set in FieldMap's frame (not yet driven)
+│                     RedPlannerAuto / BluePlannerAuto — "Red/Blue: Planner": the planner as
+│                     its own OpMode (PlannerAutoBase): start picked with dpad left/right in
+│                     init, which previews the first decision from what vision sees
+│                     (PlannerAutos.firstPlan); not yet driven
 │                     AutoPaths.java — every auto's Paths, from the manual's field drawings;
 │                     audience and scoring sides have their own start, approach and park,
 │                     each set shared by both alliances (the field is 180° symmetric)
@@ -96,12 +112,14 @@ TeamCode/src/test/java/org/firstinspires/ftc/teamcode/
 ├── util/             tier 1: WriteGate, LoopTimer, Timeouts, Aim, AimController,
 │                     HeadingHistory, ShotMap, RangeController
 ├── vision/           tier 1: FieldFrame, ClusterFit
-├── field/            tier 1: CellTest (tag IDs against the manual)
-├── auto/             tier 1: AutoPathsTest (park route clears the HIVE, ends in the zone)
+├── field/            tier 1: CellTest (tag IDs against the manual), FieldMapTest, RouterTest
+├── auto/             tier 1: AutoPathsTest (park route clears the HIVE, ends in the zone),
+│                     PlannerAutosTest (init preview changes with the up CELL)
 │                     tier 2: BlueAutoMenuTest (every menu option builds and finishes)
 ├── subsystems/       tier 2: IntakeTest, TransferTest, OuttakeTest, DriveTest, VisionTest,
 │                     BatteryTest
-├── routines/         tier 2: TestRoutinesTest, ShootingRoutinesTest
+├── routines/         tier 1: PlannerTest; tier 2: TestRoutinesTest, ShootingRoutinesTest,
+│                     PlannedRoutineTest
 └── RobotTest.java    tier 2: aimError latency correction, phase timing
 ```
 
@@ -302,6 +320,10 @@ full list and mitigations in the architecture doc, §2.1):
 
 ## Architecture
 
+**Dynamic auto** (the planner: `FieldMap`, `Router`, `Planner`, `PlannedRoutine`): status, what
+to measure first and known limits are in
+[`docs/dynamic-auto-handoff.md`](docs/dynamic-auto-handoff.md).
+
 **[`docs/architecture/autonomous-command-architecture.md`](docs/architecture/autonomous-command-architecture.md)**
 is the design document for the Ivy + Pedro autonomous stack. Read it before writing
 subsystem, command, or OpMode code.
@@ -318,7 +340,8 @@ The short version — these are hard rules for new code:
 3. **Every command declares `.requiring(subsystem)`.**
 4. **Every wait has a timeout.**
 5. **Default to `parallel` / `deadline`; `sequential` is a deliberate choice.**
-6. **Build `PathChain`s at init, never mid-routine.**
+6. **Build `PathChain`s at init, never mid-routine** — except `PlannedRoutine`, which builds
+   a few straight legs at each *decision point* (never per loop).
 7. **On the control thread, the only `Limelight3A` calls are `getLatestResult()` and
    `isConnected()`.** Everything else blocks.
 
