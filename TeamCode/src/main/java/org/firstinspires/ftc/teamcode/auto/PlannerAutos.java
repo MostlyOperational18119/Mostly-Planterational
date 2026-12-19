@@ -12,6 +12,12 @@ final class PlannerAutos {
 
     private PlannerAutos() {}
 
+    /** The start with how to place the robot for it — init's "Start" line. */
+    static String startLabel(FieldMap.Start start) {
+        return start == FieldMap.Start.AUDIENCE ? "AUDIENCE (back on wall, 3rd TILE)"
+                : "SCORING (shooter to far wall)";
+    }
+
     /**
      * What the planner would do first from {@code start} at the start of the match, with
      * {@code up} the side vision sees up (null if none seen) — {@link PlannerAutoBase}'s preview.

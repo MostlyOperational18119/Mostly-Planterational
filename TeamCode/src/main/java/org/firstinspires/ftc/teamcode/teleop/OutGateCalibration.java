@@ -52,7 +52,9 @@ public class OutGateCalibration extends LinearOpMode {
     static final class Controls {
         private final DoubleConsumer move;
         private final Runnable release;
-        private int ticks = 100; // 200 steps across the SDK position range.
+        // 200 steps across the SDK position range, starting on the current closed preset.
+        // Only a preview: nothing is commanded until X.
+        private int ticks = (int) Math.round(OutGate.CLOSED_POSITION * 200);
         private boolean ready, enabled, openSaved, closedSaved;
 
         Controls(DoubleConsumer move, Runnable release) {
