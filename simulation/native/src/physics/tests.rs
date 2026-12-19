@@ -1,6 +1,6 @@
 use super::*;
 const HULL: [[f64; 2]; 4] = [[-7.7, -7.125], [7.7, -7.125], [7.7, 7.125], [-7.7, 7.125]];
-const IDLE: [f64; 11] = [0., 0., 0., 0., 0.15, 0.08, 1., 0., 0., 0.76, 0.];
+const IDLE: [f64; 11] = [0., 0., 0., 0., 0.15, 0.08, 1., 0., 0., GATE_CLOSED, 0.];
 fn field(pos: [f64; 2], a: f64, n: usize) -> Field {
     Field::new(&HULL, pos, a, false, n, 290.).unwrap()
 }
@@ -14,7 +14,7 @@ fn shot(rpm: f64, transfer: f64, open: bool) -> [f64; 11] {
     o[7] = rpm / 4350.;
     o[8] = transfer;
     if open {
-        o[9] = 0.50
+        o[9] = GATE_OPEN
     }
     o
 }

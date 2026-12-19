@@ -201,10 +201,10 @@ class ControllerTest(unittest.TestCase):
         self.assertLess(abs(rpm[first_feed] - target[first_feed]), 100)
         self.assertGreater(power.max(), 0.9)
         # The physical stop flexes slightly under the queued load.
-        np.testing.assert_allclose(gate[:first_feed], 0.76, atol=0.003)
+        np.testing.assert_allclose(gate[:first_feed], 0.74, atol=0.003)
         releases = np.flatnonzero(np.diff(shots) > 0) + 1
-        self.assertTrue(np.all(gate[releases] < 0.53))
-        self.assertAlmostEqual(gate[-1], 0.76, places=3)
+        self.assertTrue(np.all(gate[releases] > 0.88))
+        self.assertAlmostEqual(gate[-1], 0.74, places=3)
         self.assertEqual(target[-1], 0)
         self.assertAlmostEqual(math.degrees(frames[-1, 1]), 30, delta=0.05)
         np.testing.assert_allclose(np.degrees(frames[:, 0]), 30, atol=0.05)

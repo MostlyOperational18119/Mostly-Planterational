@@ -189,8 +189,7 @@ whether the robot overlapped the loading zone. A completed simulation can
 still miss park. Use `--fail-on-contact` to flag obstacle contact, including
 intentional approaches that touch a flower.
 
-The simulator runs the Java planner in this checkout. PlannerTuning applies
-the dynamic-auto branch's transfer powers and flower dwell only for planner runs and tests. The desktop
+The simulator runs the Java planner directly from this checkout. The desktop
 harness starts PlannedRoutine with the same 28-second deadline and localization
 guard as AutoBase. The default 30-second simulation limit leaves time to stop.
 Each run saves 0.35 seconds after the command ends. The start pose and three

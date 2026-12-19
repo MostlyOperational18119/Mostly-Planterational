@@ -626,5 +626,25 @@ fn offscreen_replay_cameras() -> Result<()> {
             assert_eq!(pixels, scene.draw(&frames, 0, size, mode, [0.; 3], &[])?);
         }
     }
+    let legacy = [
+        scene.draw(&frames, 0, [208, 120], 6, [0.; 3], &[])?,
+        scene.draw(&frames, 1, [208, 120], 6, [0.; 3], &[])?,
+    ];
+    drop(scene);
+    drop(ctx);
+    let mut ctx2 = GlContext(ptr::null_mut());
+    let mut current = Scene::new(
+        ctx2.gl()?,
+        &serde_json::json!({"cad_yaw":std::f64::consts::PI,"gate":[0.74,0.90]}),
+    )?;
+    let mut updated = frames.clone();
+    updated[0].outtake.as_mut().unwrap()[4] = 0.74;
+    updated[1].outtake.as_mut().unwrap()[4] = 0.90;
+    for (i, expected) in legacy.iter().enumerate() {
+        assert_eq!(
+            *expected,
+            current.draw(&updated, i, [208, 120], 6, [0.; 3], &[])?
+        );
+    }
     Ok(())
 }

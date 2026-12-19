@@ -257,6 +257,7 @@ fn main() -> Result<()> {
         "body": a.body, "boxes": physics::boxes(), "via": via,
         // The model's intake is CAD -X. The controller drives toward +X.
         "cad_yaw": std::f64::consts::PI, "hull": hull,
+        "gate": [physics::GATE_CLOSED, physics::GATE_OPEN],
         "wheel_scale": a.wheel_scale, "sag": a.sag, "camera_ms": a.camera_ms, "vision_delay_ms": a.vision_delay_ms,
         "start_error": a.start_error, "velocity_ms": a.velocity_ms,
         "breakaway": drive.breakaway, "volts": drive.volts,
@@ -343,7 +344,7 @@ fn main() -> Result<()> {
             frames: vec![],
         };
         let mut output = [0.; 11];
-        output[9] = 0.76;
+        output[9] = physics::GATE_CLOSED;
         let mut samples = VecDeque::from([(0., field.state())]);
         let mut velocity = VecDeque::from([(0., field.state())]);
         let mut motors = VecDeque::new();

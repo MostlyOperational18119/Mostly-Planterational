@@ -17,6 +17,8 @@ const TURN_LIMIT: f64 = 6.28;
 const IN: f64 = 0.0254;
 const N: usize = 56;
 const BALL: i32 = 22; // scalar joints first, then 56 free joints in field.xml
+pub const GATE_CLOSED: f64 = 0.74;
+pub const GATE_OPEN: f64 = 0.90;
 type Sim = *mut c_void;
 extern "C" {
     fn sim_new(xml: *const c_char, error: *mut c_char, cap: i32) -> Sim;
@@ -425,7 +427,7 @@ impl Field {
             }
             self.force(j, ((speed - self.v(j)) * 0.003).clamp(-0.065, 0.065));
         }
-        let goal = 0.06 * (0.76 - o[9]) / 0.26;
+        let goal = 0.06 * ((o[9] - GATE_CLOSED) / (GATE_OPEN - GATE_CLOSED)).clamp(0., 1.);
         self.stroke += (goal - self.stroke).clamp(-dt * 0.5, dt * 0.5);
         self.force(15, 3000. * (self.stroke - self.q(15)) - 16. * self.v(15));
         for j in (0..self.held.len()).rev() {
@@ -521,7 +523,7 @@ impl Field {
                 o[10],
                 o[7],
                 o[8],
-                0.76 - 0.26 * self.q(15) / 0.06,
+                GATE_CLOSED + (GATE_OPEN - GATE_CLOSED) * self.q(15) / 0.06,
                 self.shots as f64,
             ]
             .map(|x| x as f32),

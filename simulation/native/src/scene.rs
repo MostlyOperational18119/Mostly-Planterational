@@ -60,6 +60,7 @@ pub struct Scene {
     starts: Vec<Vec3>,
     cad: bool,
     yaw: f32,
+    gate: [f32; 2],
 }
 impl Scene {
     pub fn new(g: gl::Context, meta: &Value) -> Result<Self> {
@@ -135,6 +136,16 @@ impl Scene {
                 starts,
                 cad,
                 yaw: meta["cad_yaw"].as_f64().unwrap_or_default() as f32,
+                gate: meta["gate"]
+                    .as_array()
+                    .and_then(|a| {
+                        let [closed, open] = a.as_slice() else {
+                            return None;
+                        };
+                        Some([closed.as_f64()? as f32, open.as_f64()? as f32])
+                    })
+                    .filter(|[closed, open]| (open - closed).abs() > 1e-6)
+                    .unwrap_or([0.76, 0.50]),
             })
         }
     }
@@ -150,9 +161,11 @@ impl Scene {
         if cut && !f.rotors.is_empty() {
             m.push(("feed0".into(), robot));
             let gate = f.outtake.unwrap()[4];
+            let [closed, open] = self.gate;
+            let slide = (gate - closed) / (open - closed);
             m.push((
                 "feed1".into(),
-                robot * translate(Vec3::X * ((gate - 0.76) / 0.26 * 0.06 / 0.0254)),
+                robot * translate(Vec3::X * (-slide * 0.06 / 0.0254)),
             ));
             for (j, (&p, &spin)) in self.axles.iter().zip(&f.rotors).enumerate() {
                 m.push((

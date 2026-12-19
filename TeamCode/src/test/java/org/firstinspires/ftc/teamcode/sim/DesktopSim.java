@@ -93,7 +93,7 @@ public final class DesktopSim {
                 overrideRpm[0] > 0 ? overrideRpm[0] : sim.robot.outtake.rpmFor(Double.NaN)),
                 ShootingRoutines.feed(sim.robot));
         int previous = 0;
-        try (PlannerTuning tuning = planner == null ? null : new PlannerTuning()) {
+        try {
             // The first sensor sample starts the clock after both sides have loaded.
             out.write("ready\n");
             out.flush();
