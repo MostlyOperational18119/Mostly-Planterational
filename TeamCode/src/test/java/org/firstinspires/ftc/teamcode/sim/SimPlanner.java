@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.sim;
 
 import com.pedropathing.ivy.Command;
+import com.pedropathing.ivy.behaviors.EndCondition;
 import com.pedropathing.ivy.commands.Commands;
 import com.pedropathing.ivy.groups.Groups;
 import com.pedropathing.math.Pose;
@@ -9,11 +10,17 @@ import org.firstinspires.ftc.teamcode.field.Alliance;
 import org.firstinspires.ftc.teamcode.field.Cell;
 import org.firstinspires.ftc.teamcode.field.FieldMap;
 import org.firstinspires.ftc.teamcode.field.GameRules;
+import org.firstinspires.ftc.teamcode.routines.CollectRoutines;
 import org.firstinspires.ftc.teamcode.routines.PlannedRoutine;
+import org.firstinspires.ftc.teamcode.routines.Planner;
 import org.firstinspires.ftc.teamcode.util.Timeouts;
+import org.firstinspires.ftc.teamcode.vision.BallMap;
+import org.firstinspires.ftc.teamcode.vision.MirrorSample;
 import org.firstinspires.ftc.teamcode.vision.VisionSample;
 
 import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.List;
 
 /** Desktop equivalent of PlannerAutoBase. The world uses red coordinates throughout. */
 final class SimPlanner {
@@ -34,17 +41,29 @@ final class SimPlanner {
     private final int cameraMs, latencyMs;
     private final ArrayDeque<VisionSample> pending = new ArrayDeque<>();
     private long nextCapture;
+    private final int mirrorDelayMs;
+    private final boolean loose;
+    private final ArrayDeque<MirrorSample> mirrorQueue = new ArrayDeque<>();
+    private Command chase;
+    private int collected;
 
     SimPlanner(Alliance alliance, FieldMap.Start placement) {
         this(alliance, placement, 0, 0);
     }
 
     SimPlanner(Alliance alliance, FieldMap.Start placement, int cameraMs, int latencyMs) {
+        this(alliance, placement, cameraMs, latencyMs, -1, false);
+    }
+
+    SimPlanner(Alliance alliance, FieldMap.Start placement, int cameraMs, int latencyMs,
+               int mirrorDelayMs, boolean loose) {
+        this.mirrorDelayMs = mirrorDelayMs;
+        this.loose = loose;
         this.cameraMs = cameraMs;
         this.latencyMs = latencyMs;
         this.alliance = alliance;
         sign = alliance == Alliance.RED ? 1 : -1;
-        start = placement.pose();
+        start = loose ? new Pose(24, 112, 0) : placement.pose();
     }
 
     // A half turn is its own inverse. Always preserve robot-relative motor commands.
@@ -56,18 +75,67 @@ final class SimPlanner {
     String setup() {
         Pose p = rotate(start);
         FieldMap.Box zone = sign == 1 ? FieldMap.LOADING_ZONE : FieldMap.LOADING_ZONE.rotated180();
-        return p.x() + " " + p.y() + " " + p.heading() + " " + GameRules.PRELOAD_COUNT
+        return p.x() + " " + p.y() + " " + p.heading() + " " + (loose ? 0 : GameRules.PRELOAD_COUNT)
                 + " " + zone.xMin + " " + zone.xMax + " " + zone.yMin + " " + zone.yMax;
     }
 
     Command routine(SimRobot sim) {
-        Command plan = PlannedRoutine.build(sim.robot, alliance, DEADLINE_MS,
+        if (hasMirror()) sim.robot.mirror.setFieldMap(FieldMap.mirrorFieldMap());
+        Command plan = loose ? looseRoutine(sim) : PlannedRoutine.build(sim.robot, alliance, DEADLINE_MS,
                 shoot -> record(shoot ? "Feed approved" : "Skipping shot"), this::record);
         return Groups.race(plan,
                 Groups.sequential(Timeouts.command(DEADLINE_MS),
                         Commands.instant(() -> result = "deadline")),
                 Groups.sequential(Commands.waitUntil(sim.robot.drive::localizationLost),
                         Commands.instant(() -> result = "localization lost")));
+    }
+
+    // A two-piece drill with no preload or fixed pickups. Both targets must
+    // come from the confirmed map. Inventory in the recording is independent.
+    private Command looseRoutine(SimRobot sim) {
+        return Command.build().setExecute(() -> {
+            if (chase != null) {
+                if (!chase.done()) {
+                    chase.execute();
+                    return;
+                }
+                chase.end(EndCondition.NATURALLY);
+                chase = null;
+                return;
+            }
+            List<BallMap.Piece> pieces = sim.robot.mirror.balls();
+            Planner.Situation s = new Planner.Situation();
+            s.pose = sim.robot.drive.pose();
+            s.held = collected;
+            s.deadlineMs = DEADLINE_MS;
+            s.pickups.clear();
+            for (BallMap.Piece p : pieces) {
+                if (BallMap.isCollectible(p, alliance, pieces)) {
+                    s.balls.add(new Planner.FloorBall(p.id, p.type, p.x(), p.y()));
+                }
+            }
+            if (s.balls.isEmpty()) return;
+            Planner.Plan plan = Planner.decide(s);
+            if (plan.kind != Planner.Kind.COLLECT_BALL) return;
+            record(plan.toString());
+            chase = CollectRoutines.collectBall(sim.robot, alliance, plan.ball.id, 5000,
+                    n -> collected += n, this::record);
+            chase.start();
+        }).setDone(() -> collected >= 2)
+                .setEnd(end -> { if (chase != null) chase.end(end); })
+                .requiring(sim.robot.drive, sim.robot.intake);
+    }
+
+    boolean hasMirror() { return mirrorDelayMs >= 0; }
+
+    void deliverMirror(SimRobot sim, double[] v, long now) {
+        if (v.length > 17) {
+            mirrorQueue.add(new MirrorSample(Arrays.copyOfRange(v, 17, v.length),
+                    now + mirrorDelayMs, mirrorDelayMs));
+        }
+        while (!mirrorQueue.isEmpty() && mirrorQueue.peek().parsedAtMs <= now) {
+            sim.mirrorCamera.sample = mirrorQueue.remove();
+        }
     }
 
     void observe(SimRobot sim, double[] v) {
@@ -77,7 +145,9 @@ final class SimPlanner {
         Pose truth = rotate(new Pose(v[12], v[13], v[14]));
         parked = GameRules.parked(FieldMap.footprint(truth));
         sim.camera.online = true;
-        capture(sim, truth, sign * v[15], System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        capture(sim, truth, sign * v[15], now);
+        if (hasMirror()) deliverMirror(sim, v, now);
     }
 
     // Keep the last delivered sample between polls. Vision's stale-frame and

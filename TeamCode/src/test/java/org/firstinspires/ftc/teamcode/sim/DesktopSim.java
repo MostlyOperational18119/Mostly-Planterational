@@ -56,12 +56,14 @@ public final class DesktopSim {
         if (scenario.equals("auto")) {
             String[] setup = in.readLine().split(" ");
             planner = new SimPlanner(Alliance.valueOf(setup[0]), FieldMap.Start.valueOf(setup[1]),
-                    Integer.parseInt(setup[2]), Integer.parseInt(setup[3]));
+                    Integer.parseInt(setup[2]), Integer.parseInt(setup[3]),
+                    setup.length == 6 ? Integer.parseInt(setup[4]) : -1,
+                    setup.length == 6 && Boolean.parseBoolean(setup[5]));
             out.write(planner.setup() + "\n");
             out.flush();
         }
         SimRobot sim = new SimRobot(planner == null ? TestPaths.START : planner.start,
-                Constants.foresightConfig);
+                Constants.foresightConfig, planner != null && planner.hasMirror());
         sim.drivetrain.useMotorCache(Constants.drivetrainConfig.powerThreshold.get());
         double[] sticks = new double[3];
         Command routine;
@@ -103,12 +105,15 @@ public final class DesktopSim {
                 if (line == null) throw new IOException("Physics stopped without a final frame");
                 if (line.equals("stop")) return;
                 String[] sample = line.split(" ");
-                if (sample.length != (planner == null ? 13 : 17)) throw new IOException("Invalid sensor frame: " + line);
+                if (sample.length != (planner == null ? 13 : 17)
+                        && !(planner != null && planner.hasMirror() && sample.length == 49)) {
+                    throw new IOException("Invalid sensor frame: " + line);
+                }
                 double[] v = new double[sample.length];
                 for (int i = 0; i < v.length; i++) v[i] = Double.parseDouble(sample[i]);
                 sim.outtakeMotor.setVelocity(v[10] * Outtake.TICKS_PER_REV / 60);
                 overrideRpm[0] = v[11];
-                sim.volts = v[v.length - 1];
+                sim.volts = v[planner == null ? 12 : 16];
                 if (planner != null) {
                     planner.observe(sim, v);
                     if (!started) sim.robot.initCycle();

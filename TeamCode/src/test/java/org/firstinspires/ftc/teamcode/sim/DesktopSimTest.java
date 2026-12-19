@@ -17,6 +17,21 @@ import java.io.StringWriter;
 
 /** Exercise the desktop protocol and real robot cycle without Python or CAD. */
 public class DesktopSimTest {
+    @Test public void mirrorProtocolAlternatesCapturesWithOrdinaryCycles() throws Exception {
+        String sensors = "0 0 0 0 0 0 0 0 0 0 0 0 24 112 0 0 12";
+        StringBuilder frames = new StringBuilder("RED AUDIENCE 10 0 0 true\n");
+        frames.append(sensors);
+        for (int word : SimPlannerTest.MIRROR) frames.append(" ").append(word);
+        frames.append("\n").append(sensors).append("\nstop\n");
+        StringWriter response = new StringWriter();
+        DesktopSim.run("auto", new BufferedReader(new StringReader(frames.toString())),
+                new BufferedWriter(response));
+        String[] lines = response.toString().split("\n");
+        assertEquals(4, lines.length);
+        assertEquals("ready", lines[1]);
+        assertEquals(16, lines[3].split("\t")[0].split(" ").length);
+    }
+
     @Test
     public void motorCacheFiltersEachWheelButAlwaysWritesSignChanges() {
         SimDrivetrain drive = new SimDrivetrain();

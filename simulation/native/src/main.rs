@@ -23,6 +23,18 @@ use std::{
 struct Args {
     #[arg(default_value="out-back",value_parser=["live","auto","shoot","intake","hive","route","wall","drive","turn","corner","out-back"])]
     scenario: String,
+    /// Enable v3 dome mirror frames in auto.
+    #[arg(long)]
+    mirror: bool,
+    /// Minimum time between mirror captures, in milliseconds.
+    #[arg(long, requires = "mirror", default_value_t = 25)]
+    mirror_ms: u64,
+    /// Mirror processing latency, in milliseconds.
+    #[arg(long, requires = "mirror", default_value_t = 20)]
+    mirror_delay_ms: u64,
+    /// Replace the match with two planner-directed loose-ball pickups.
+    #[arg(long, requires = "mirror")]
+    loose: bool,
     #[arg(long,default_value="measured",value_parser=["measured","Assembly","Drivetrain"])]
     body: String,
     #[arg(long,default_value="red",value_parser=["red","blue"])]
@@ -122,6 +134,11 @@ fn main() -> Result<()> {
     });
     let name = a.scenario.as_str();
     let auto = name == "auto";
+    ensure!(
+        !a.mirror || (auto && (1..=1000).contains(&a.mirror_ms) && a.mirror_delay_ms <= 1000),
+        "mirror requires auto and valid timing"
+    );
+    ensure!(!a.loose || a.start.is_empty(), "--loose has a fixed start");
     let blue = a.alliance == "blue";
     let scenario = match name {
         "hive" | "shoot" | "intake" | "live" | "wall" | "drive" => "manual",
@@ -264,14 +281,24 @@ fn main() -> Result<()> {
         "delay_ms": a.delay_ms, "odom_scale": a.odom_scale,
         "loop_ms": a.loop_ms, "drive_delay_ms": a.drive_delay_ms, "pod_error": a.pod_error
     });
+    if a.mirror {
+        meta["mirror_ms"] = json!(a.mirror_ms);
+        meta["mirror_delay_ms"] = json!(a.mirror_delay_ms);
+        meta["loose"] = json!(a.loose);
+    }
     println!("{scenario}");
     let (start, angle) = if auto {
         println!(
-            "{} {} {} {}",
+            "{} {} {} {}{}",
             a.alliance.to_uppercase(),
             placement.to_uppercase(),
             a.camera_ms,
-            a.vision_delay_ms
+            a.vision_delay_ms,
+            if a.mirror {
+                format!(" {} {}", a.mirror_delay_ms, a.loose)
+            } else {
+                String::new()
+            }
         );
         let setup = numbers(&input()?)?;
         ensure!(setup.len() == 8, "invalid planner setup");
@@ -338,6 +365,12 @@ fn main() -> Result<()> {
     };
     let run = move || -> Result<()> {
         let mut field = physics::Field::new(&hull, start, angle, blue, preload, a.damper)?;
+        if a.loose {
+            field.loose_lane();
+        }
+        let mut next_capture = 0.;
+        let mut mirror = None;
+        let mut sequence = 0;
         field.drive = drive;
         let mut rec = Recording {
             meta,
@@ -431,7 +464,17 @@ fn main() -> Result<()> {
                     field.hive_angle(blue)
                 )
             }
-            println!(" {}", field.drive.volts);
+            print!(" {}", field.drive.volts);
+            if a.mirror && t + 1e-9 >= next_capture {
+                sequence += 1;
+                let words = field.mirror(sequence);
+                for word in words {
+                    print!(" {word}");
+                }
+                mirror = Some(words.map(|w| w as f32));
+                next_capture = t + a.mirror_ms as f64 / 1000.;
+            }
+            println!();
             let reply = input()?;
             let mut parts = reply.splitn(4, '\t');
             let powers = numbers(parts.next().unwrap())?;
@@ -468,6 +511,7 @@ fn main() -> Result<()> {
                 contact: contacts.into_iter().collect::<Vec<_>>().join(","),
                 ..Frame::default()
             };
+            frame.mirror = mirror;
             frame.row[0] = t;
             frame.row[1..7].copy_from_slice(&state);
             frame.row[7..14].copy_from_slice(&output[..7]);
@@ -533,6 +577,10 @@ fn main() -> Result<()> {
         }
         if a.camera_ms != 10 || a.vision_delay_ms != 0 {
             suffix += &format!("-cam{}-lag{}", a.camera_ms, a.vision_delay_ms);
+        }
+        if a.mirror {
+            suffix += if a.loose { "-loose" } else { "-mirror" };
+            rec.meta["inventory"] = json!(field.inventory());
         }
         let path = format!("runs/{label}-{}{suffix}.csv", a.body);
         fs::create_dir_all("runs")?;

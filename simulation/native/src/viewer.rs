@@ -56,6 +56,36 @@ fn paths(meta: &Value, frames: &[Frame], overlay: bool) -> Vec<Line> {
     if let Ok([a, b, c, d]) = serde_json::from_value::<[f32; 4]>(meta["zone"].clone()) {
         add(rect((a + b) / 2., (c + d) / 2., b - a, d - c), GREEN, false)
     }
+    if let Some(words) = f.mirror {
+        // Repeated samples still belong to the original shutter pose.
+        let r = frames
+            .iter()
+            .rev()
+            .take_while(|sample| sample.mirror.is_some_and(|m| m[2] == words[2]))
+            .last()
+            .unwrap()
+            .row;
+        for &word in &words[5..13] {
+            let b = word as u32;
+            if b == 0 {
+                continue;
+            }
+            let angle = r[3] + (b >> 14) as f64 * std::f64::consts::TAU / 1024.
+                - std::f64::consts::FRAC_PI_2;
+            let z = if b & 3 == 1 { 1.4 } else { 1.8 };
+            let d = (10. + (((b >> 2) & 4095) as f64 / 4. - 150.) * 0.4) * (17. - z) / 17.;
+            add(
+                rect(
+                    (r[1] + d * angle.cos()) as f32,
+                    (r[2] + d * angle.sin()) as f32,
+                    5.,
+                    5.,
+                ),
+                GREEN,
+                true,
+            );
+        }
+    }
     let xy = |f: &Frame| [f.row[1] as f32, f.row[2] as f32];
     if let Some(v) = meta["via"].as_array() {
         let mut p = vec![xy(&frames[0])];

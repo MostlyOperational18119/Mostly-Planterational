@@ -209,7 +209,46 @@ late with its original capture time. Pipeline delay defaults to zero. The
 model omits occlusion and image processing. The planner
 estimates inventory from pickup attempts. It receives no simulator piece count.
 
-**Back-wall pickup.** From the audience start the planner joins the lane
+### Dome mirror vision
+
+```sh
+./simulation/run auto --mirror --start audience --live
+./simulation/run auto --mirror --loose --mirror-ms 25 --mirror-delay-ms 40 --fail-on-contact
+./simulation/run replay simulation/runs/auto-red-audience-measured-loose.csv
+```
+
+`--mirror` enables a second camera for auto. Normal matches use the full
+`PlannedRoutine`, which may prefer the line or a flower to a loose ball.
+Add `--loose` for a fixed-start drill with an empty hopper and no scheduled
+field pickups. The planner chooses two targets from the confirmed ball map
+and `CollectRoutines` chases each by ID. A closer opponent nectar tests target
+selection. Try `--alliance blue` to rotate the lane and swap nectar colours.
+The drill ends after two reported collections, without shooting or parking.
+Roller contact and intake height determine actual pickups independently.
+
+The upward-facing camera sees an ideal 360° reflection. The simulated dome
+is 17 in high, with image up pointing forward. The floor ring spans 10–138 in
+at 150–470 px. The encoder corrects for ball centre height, masks the example
+265–275° rear mast sector, and casts 720 rays against wall, HIVE and flower
+footprints. It packs the nearest eight visible floor balls and seven nearest
+obstacle sectors into 32 v3 words. This models geometry without image noise,
+signs, hopper counts or other robots.
+
+`--mirror-ms` sets the minimum capture interval (1–1000 ms, default 25).
+The next controller poll carries the 32 words after battery voltage when a
+capture is due. Java timestamps that poll and delivers the result after
+`--mirror-delay-ms` (0–1000 ms, default 20), retaining the capture time for
+pose history. The real mirror subsystem rejects stale samples after 150 ms.
+Without `--mirror` the original protocol and recording layout are unchanged.
+
+Recordings end in `-mirror` or `-loose`. Green squares mark raw detections
+at the capture pose. The optional `mirror` array in the game NPZ holds the
+latest 32 words per controller cycle. The JSON `inventory` gives final
+physical counts in pollen, red nectar, blue nectar order.
+
+### Back-wall pickup
+
+From the audience start the planner joins the lane
 32 in from the alliance wall, past the area where the tipped HIVE can drop
 Nectar. It drives intake-first with the ramp up and the roller at Pollen height, then raises the roller for travel.
 The planner turns at a staging target 12.49 in from the back wall, starts

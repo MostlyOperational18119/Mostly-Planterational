@@ -34,6 +34,7 @@ const GAME_SIZE: usize = 171;
 pub struct Frame {
     pub row: [f64; 17],
     pub contact: String,
+    pub mirror: Option<[f32; 32]>,
     pub game: Vec<f32>,
     pub mechanism: Option<[f32; 3]>,
     pub outtake: Option<[f32; 6]>,
@@ -123,6 +124,7 @@ impl Recording {
                 ("outtake", 6),
                 ("rotors", 13),
                 ("drive", 6),
+                ("mirror", 32),
             ] {
                 if !arrays.iter().any(|k| k == key) {
                     continue;
@@ -133,6 +135,7 @@ impl Recording {
                 }
                 for (f, r) in frames.iter_mut().zip(a.rows()) {
                     match key {
+                        "mirror" => f.mirror = Some(std::array::from_fn(|i| r[i])),
                         "drive" => f.drive = Some([r[0], r[1], r[2], r[3], r[4], r[5]]),
                         "mechanism" => f.mechanism = Some([r[0], r[1], r[2]]),
                         "outtake" => f.outtake = Some([r[0], r[1], r[2], r[3], r[4], r[5]]),
@@ -193,6 +196,15 @@ impl Recording {
             )?;
             npz.add_array("drive", &drive)?;
         }
+        if self.frames.first().is_some_and(|f| f.mirror.is_some()) {
+            let mirror = rows(
+                &self.frames,
+                |f| f.mirror.as_ref().map(|m| m.as_slice()),
+                32,
+                "mirror",
+            )?;
+            npz.add_array("mirror", &mirror)?;
+        }
         npz.finish()?;
         meta.as_object_mut()
             .context("metadata must be a JSON object")?
@@ -216,6 +228,7 @@ fn replay_round_trip() -> Result<()> {
     let path = folder.join("test.csv");
     let frame = Frame {
         game: vec![1.; GAME_SIZE],
+        mirror: Some([16777215.; 32]),
         rotors: vec![0.; 13],
         mechanism: Some([2., 2.1, 1.]),
         outtake: Some([1.; 6]),
@@ -231,6 +244,7 @@ fn replay_round_trip() -> Result<()> {
     assert_eq!(loaded.meta, rec.meta);
     let f = &loaded.frames[0];
     assert_eq!(f.game, rec.frames[0].game);
+    assert_eq!(f.mirror, rec.frames[0].mirror);
     assert_eq!(f.mechanism, rec.frames[0].mechanism);
     assert_eq!(f.contact, "back,flower");
     assert_eq!(f.rotors.len(), 13);
