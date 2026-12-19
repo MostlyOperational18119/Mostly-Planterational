@@ -44,8 +44,18 @@ public class OutGateCalibrationTest {
         assertEquals(closed, OutGate.CLOSED_POSITION, 0);
         assertTrue(gate.writes().isEmpty());
         press(p -> p.x = true);
-        assertEquals(0.520, gate.position(), 0);
+        assertEquals(0.760, gate.position(), 1e-9);
         assertEquals(1, gate.writes().size());
+    }
+
+    @Test public void previewStartsAtTheClosedPresetWithoutMovingTheServo() {
+        assertEquals(closed, controls.position(), 0.0025);
+        assertEquals(0.740, controls.position(), 1e-9);
+        controls.update(new Gamepad());
+        assertTrue(gate.writes().isEmpty());
+        assertEquals(0, releases);
+        press(p -> p.x = true);
+        assertEquals(0.740, gate.position(), 1e-9);
     }
 
     @Test public void releaseOverridesMotionAndRequiresRearming() {
@@ -56,18 +66,18 @@ public class OutGateCalibrationTest {
         press(p -> p.x = p.left_bumper = true);
         assertEquals(1, gate.writes().size());
         press(p -> p.x = true);
-        assertEquals(0.505, gate.position(), 0);
+        assertEquals(0.745, gate.position(), 1e-9);
     }
 
     @Test public void presetsRecordWithoutMovingAndStepsAreBounded() {
         press(p -> p.x = true);
         press(p -> p.left_bumper = true);
-        assertEquals("public static double OPEN_POSITION = 0.475;", press(p -> p.a = true));
-        assertEquals(0.475, OutGate.OPEN_POSITION, 0);
+        assertEquals("public static double OPEN_POSITION = 0.715;", press(p -> p.a = true));
+        assertEquals(0.715, OutGate.OPEN_POSITION, 1e-9);
         assertEquals(closed, OutGate.CLOSED_POSITION, 0);
         press(p -> p.dpad_right = true);
-        assertEquals("public static double CLOSED_POSITION = 0.480;", press(p -> p.b = true));
-        assertEquals(0.480, OutGate.CLOSED_POSITION, 0);
+        assertEquals("public static double CLOSED_POSITION = 0.720;", press(p -> p.b = true));
+        assertEquals(0.720, OutGate.CLOSED_POSITION, 1e-9);
         assertEquals(3, gate.writes().size());
         for (int i = 0; i < 25; i++) press(p -> p.right_bumper = true);
         assertEquals(1, gate.position(), 0);

@@ -71,7 +71,10 @@ public class OutGate implements Subsystem {
 
     @Override
     public void stop() {
-        // Holds where it is; nothing to make safe.
+        // Safe state is closed, so an open gate does not outlast the OpMode.
+        set(false);
+        positionGate.invalidate();
+        servo.setPosition(position);
     }
 
     // --- queries: safe in phase 4 ---

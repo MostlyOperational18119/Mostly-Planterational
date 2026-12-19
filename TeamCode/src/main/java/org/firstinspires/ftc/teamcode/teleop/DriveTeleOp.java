@@ -228,11 +228,12 @@ public class DriveTeleOp extends LinearOpMode {
                         RangeController.SHOT_DISTANCE_IN, RangeController.TOLERANCE_IN,
                         RangeController.inRange(distance) ? " IN RANGE" : "");
         return "alliance: " + alliance + " | aim: " + aim + " | range: " + range
-                + "\nshoot (Y): " + shootBlockers(robot, error, distance);
+                + "\nshoot (Y): " + ShootStatus.of(shootBlockers(robot, error, distance),
+                        robot.outGate.isOpen(), gamepad1.y);
     }
 
     /** What hold-Y is waiting on before it feeds — {@link ShootingRoutines#readyToShoot}'s
-     *  three conditions, each named when it fails. */
+     *  three conditions, each named when it fails; empty when none is. */
     private static String shootBlockers(Robot robot, double aimError, double distance) {
         StringBuilder waiting = new StringBuilder();
         if (!ShootingRoutines.aimedToShoot(aimError)) {
@@ -248,7 +249,7 @@ public class DriveTeleOp extends LinearOpMode {
         if (!robot.outtake.readyToFeed()) {
             waiting.append(robot.outtake.running() ? " flywheel (spinning up)" : " flywheel (off)");
         }
-        return waiting.length() == 0 ? "READY — feeding" : "waiting on" + waiting;
+        return waiting.toString();
     }
 
     /** Edge-triggered binding: each press flips {@code command} between scheduled and not. */

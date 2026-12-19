@@ -26,6 +26,14 @@ public class PlannerAutosTest {
     }
 
     @Test
+    public void startLabelsSayHowToPlaceTheRobot() {
+        assertEquals("AUDIENCE (back on wall, 3rd TILE)",
+                PlannerAutos.startLabel(FieldMap.Start.AUDIENCE));
+        assertEquals("SCORING (shooter to far wall)",
+                PlannerAutos.startLabel(FieldMap.Start.SCORING));
+    }
+
+    @Test
     public void bothStartsGetAPlan() {
         for (FieldMap.Start start : FieldMap.Start.values()) {
             assertNotEquals(start + " parks at once", Planner.Kind.PARK,

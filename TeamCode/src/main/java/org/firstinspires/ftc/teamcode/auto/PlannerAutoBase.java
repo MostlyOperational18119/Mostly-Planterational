@@ -88,7 +88,7 @@ public abstract class PlannerAutoBase extends AutoBase {
     @Override
     protected String header() {
         if (started()) return "planner from " + start + (plan == null ? "" : "\nplan: " + plan);
-        return "Start (dpad left/right): " + start
+        return "Start (dpad left/right): " + PlannerAutos.startLabel(start)
                 + (preview == null ? "" : "\nfirst decision now: " + preview);
     }
 }

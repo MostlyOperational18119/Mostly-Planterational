@@ -55,6 +55,18 @@ public class OutGateTest {
     }
 
     @Test
+    public void stopClosesAnOpenGateAtOnce() {
+        gate.open().schedule();
+        cycle();
+        assertEquals(OutGate.OPEN_POSITION, servo.position(), 0.0);
+        gate.stop();
+        assertFalse(gate.isOpen());
+        assertEquals(OutGate.CLOSED_POSITION, servo.position(), 0.0);
+        gate.write();   // the invalidated gate resends the same closed position
+        assertEquals(OutGate.CLOSED_POSITION, servo.position(), 0.0);
+    }
+
+    @Test
     public void closeEndsOpen() {
         Command open = gate.open();
         open.schedule();
