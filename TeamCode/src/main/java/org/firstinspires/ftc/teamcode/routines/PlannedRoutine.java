@@ -21,6 +21,7 @@ import org.firstinspires.ftc.teamcode.util.Timeouts;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -93,14 +94,21 @@ public final class PlannedRoutine {
     /** Stop the back-wall sweep on first entry, without settling against the corner. */
     public static double LINE_STOP_TOLERANCE_IN = 0.65;
 
+    /** Planner only. Lift the lip just above the low flower plate to reach the bottom ball. */
+    public static double FLOWER_RAMP_POSITION = 0.73;
+
     /** Direct power for starting and backing away, easing off near the flower base. */
     public static double FLOWER_DRIVE_POWER = 0.18;
     public static double FLOWER_CREEP_POWER = 0.14;
 
+    /** One bounded adjustment at the flower staging pose, with the ramp still up. */
+    public static double FLOWER_ALIGN_MS = 700;
+    public static double FLOWER_STRAFE_POWER = 0.26;
+
     /** Allow for braking travel before checking the final reach of the deployed lip. */
     public static double FLOWER_BRAKE_IN = 0.68;
     public static double FLOWER_BRAKE_MS = 200;
-    public static double FLOWER_STOP_TOLERANCE_IN = 0.30;
+    public static double FLOWER_STOP_TOLERANCE_IN = 0.05;
 
     /** Where along a drive the robot may start turning (fraction of its length): not at a wall. */
     public static double TURN_FROM = 0.15;
@@ -269,15 +277,13 @@ public final class PlannedRoutine {
                                 pickupResult = "\nshot: " + ShootingRoutines.lastFeed;
                         }));
             case COLLECT:
-                FieldMap.Pickup pickup = p.pickup;
-                Command collect = collect(r, pickup, result -> pickupResult = "\n" + result,
-                        () -> missedPickup = true, () -> retreatBlocked = true);
-                return Groups.sequential(drive, Commands.conditional(
-                        () -> aligned(r.drive.pose(), pickup.from), collect,
-                        Commands.instant(() -> {
-                            missedPickup = true;
-                            pickupResult = "\n" + pickup.name + ": alignment missed, skipping pickup";
-                        })));
+                // Use the actual clock at the flower. Keep the full dwell when we arrive early.
+                double retreatMs = Planner.pickupLegMs(p.pickup) + Planner.DRIVE_OVERHEAD_MS;
+                double retreatAt = deadlineMs - Planner.parkMs(p.pickup.from) - retreatMs;
+                return Groups.sequential(drive, flowerPickup(r, p.pickup,
+                        () -> (System.nanoTime() - startNanos) / 1e6 >= retreatAt,
+                        result -> pickupResult = "\n" + result,
+                        () -> missedPickup = true, () -> retreatBlocked = true));
             default:
                 // Parked once in the zone and close: holding for the last inch made the robot
                 // twitch at the end. The routine then stops the drive (AutoBase).
@@ -445,12 +451,54 @@ public final class PlannedRoutine {
                 pose.heading() - goal.heading())) <= Math.toRadians(degrees);
     }
 
-    /** Run the pickup leg and keep the intake running through the dwell. */
-    static Command collect(Robot r, FieldMap.Pickup pickup, Consumer<String> report) {
-        return collect(r, pickup, report, () -> {}, () -> {});
+    /** A path can finish while the chassis is still crossing the staging pose. Brake
+     * before checking it, then make at most one small correction with the ramp up. */
+    static Command flowerPickup(Robot r, FieldMap.Pickup pickup, BooleanSupplier timeToRetreat,
+                                Consumer<String> report,
+                                Runnable onMiss, Runnable onBlocked) {
+        Pose stage = pickup.from;
+        double ax = Math.cos(stage.heading()), ay = Math.sin(stage.heading());
+        Command adjust = openLoop(r,
+                () -> stagePower(r.drive.pose(), stage, ax, ay, FLOWER_DRIVE_POWER),
+                () -> stagePower(r.drive.pose(), stage, -ay, ax, FLOWER_STRAFE_POWER),
+                ax, ay, stage.heading());
+        Command correct = Groups.sequential(
+                Groups.race(Commands.waitUntil(() -> near(r.drive.pose(), stage, 0.85, 3)
+                                || !near(r.drive.pose(), stage, 4, 15)),
+                        Timeouts.command(FLOWER_ALIGN_MS), adjust),
+                Commands.waitMs(FLOWER_BRAKE_MS));
+        return Groups.sequential(Commands.instant(r.drive::stop), Commands.waitMs(FLOWER_BRAKE_MS),
+                Commands.conditional(() -> !aligned(r.drive.pose(), stage)
+                                && near(r.drive.pose(), stage, 4, 15),
+                        correct, Commands.instant(() -> {})),
+                Commands.conditional(() -> !timeToRetreat.getAsBoolean() && aligned(r.drive.pose(), stage),
+                        collect(r, pickup, timeToRetreat, report, onMiss, onBlocked),
+                        Commands.instant(() -> {
+                            onMiss.run();
+                            if (timeToRetreat.getAsBoolean()) {
+                                report.accept(pickup.name + ": no time to deploy and pull clear");
+                                return;
+                            }
+                            Pose p = r.drive.pose();
+                            report.accept(String.format("%s: alignment missed, skipping pickup "
+                                            + "(dx %+.2f in, dy %+.2f in, heading %+.1f deg)",
+                                    pickup.name, p.x() - stage.x(), p.y() - stage.y(),
+                                    Math.toDegrees(Angle.normalizeSigned(p.heading() - stage.heading()))));
+                        })));
     }
 
-    private static Command collect(Robot r, FieldMap.Pickup pickup, Consumer<String> report,
+    private static double stagePower(Pose p, Pose stage, double ax, double ay, double power) {
+        double error = (stage.x() - p.x()) * ax + (stage.y() - p.y()) * ay;
+        return Math.abs(error) < 0.6 ? 0 : Math.copySign(power, error);
+    }
+
+    /** Run the pickup leg and keep the intake running through the dwell. */
+    static Command collect(Robot r, FieldMap.Pickup pickup, Consumer<String> report) {
+        return collect(r, pickup, () -> false, report, () -> {}, () -> {});
+    }
+
+    private static Command collect(Robot r, FieldMap.Pickup pickup, BooleanSupplier timeToRetreat,
+                                   Consumer<String> report,
                                    Runnable onMiss, Runnable onBlocked) {
         if (!pickup.flower) return lineSweep(r, pickup, report, onMiss);
 
@@ -465,8 +513,24 @@ public final class PlannedRoutine {
             Pose p = r.drive.pose();
             return (p.x() - from.x()) * ax + (p.y() - from.y()) * ay;
         };
+        double extra = Planner.flowerExtraReach();
         java.util.function.DoubleSupplier left = () -> length - progress.getAsDouble();
-        double timeout = length / pickup.speedInPerS * 1000 + Planner.DRIVE_OVERHEAD_MS;
+        double timeout = Planner.pickupLegMs(pickup) + Planner.DRIVE_OVERHEAD_MS;
+        // Keep the original braking point. Only the final low-power move gets extra reach.
+        // Stop promptly if the lip meets the base or the drive cannot break away.
+        double[] last = new double[1];
+        long[] movedAt = new long[1];
+        Command stalled = Command.build().setStart(() -> {
+            last[0] = progress.getAsDouble();
+            movedAt[0] = System.nanoTime();
+        }).setDone(() -> {
+            double now = progress.getAsDouble();
+            if (now >= last[0] + 0.1) {
+                last[0] = now;
+                movedAt[0] = System.nanoTime();
+            }
+            return System.nanoTime() - movedAt[0] >= 180_000_000L;
+        });
         // At ~6 in/s the ramp travels another ~0.4 in under BRAKE. Let it
         // settle, then finish at low power only if it stopped short of reach.
         Command approach = Timeouts.limit(Groups.sequential(
@@ -474,24 +538,30 @@ public final class PlannedRoutine {
                         openLoop(r, () -> left.getAsDouble() > 2 ? FLOWER_DRIVE_POWER : FLOWER_CREEP_POWER,
                                 () -> 0, ax, ay, from.heading())),
                 Commands.waitMs(FLOWER_BRAKE_MS),
-                Groups.race(Commands.waitUntil(() -> left.getAsDouble() <= FLOWER_STOP_TOLERANCE_IN),
+                Groups.race(Commands.waitUntil(() -> left.getAsDouble() + extra <= FLOWER_STOP_TOLERANCE_IN),
+                        stalled,
                         openLoop(r, () -> FLOWER_CREEP_POWER, () -> 0, ax, ay, from.heading()))),
-                timeout + FLOWER_BRAKE_MS);
+                timeout + FLOWER_BRAKE_MS + extra / pickup.speedInPerS * 1000);
         Command reportEnd = Commands.instant(() -> {
             double remaining = left.getAsDouble();
             boolean missed = remaining > FLOWER_STOP_TOLERANCE_IN;
             if (missed) onMiss.run();
-            report.accept(String.format("%s: %s, %.1f in left", pickup.name,
-                    missed ? "timeout" : "in range", remaining));
+            String reason = missed ? "timeout or stalled"
+                    : remaining + extra > FLOWER_STOP_TOLERANCE_IN ? "extra reach limited" : "in range";
+            report.accept(String.format("%s: %s, %.2f in left", pickup.name, reason, remaining + extra));
         });
         // The lip swings farther out as it folds. Pull straight clear before lifting or turning.
         Command retreat = Groups.race(
                 Commands.waitUntil(() -> progress.getAsDouble() <= 0.8),
                 Timeouts.command(timeout),
                 openLoop(r, () -> -FLOWER_DRIVE_POWER, () -> 0, ax, ay, from.heading()));
-        return Groups.sequential(r.intake.setFlower(), Commands.waitMs(Planner.FLOWER_DEPLOY_MS),
-                Groups.deadline(Groups.sequential(approach, reportEnd,
-                        Commands.waitMs(Planner.dwellMs(pickup))), r.intake.collect()),
+        return Groups.sequential(
+                Groups.parallel(r.intake.intakeServoStart(), r.intake.setRamp(() -> FLOWER_RAMP_POSITION)),
+                Commands.waitMs(Planner.FLOWER_DEPLOY_MS),
+                Groups.deadline(Groups.sequential(
+                        Groups.race(approach, Commands.waitUntil(timeToRetreat)), reportEnd,
+                        Groups.race(Commands.waitMs(Planner.dwellMs(pickup)), Commands.waitUntil(timeToRetreat))),
+                        r.intake.collect()),
                 retreat, Commands.conditional(() -> aligned(r.drive.pose(), from),
                         r.intake.setWall(), Commands.instant(() -> {
                             report.accept(pickup.name + ": retreat blocked, stopping with ramp down");

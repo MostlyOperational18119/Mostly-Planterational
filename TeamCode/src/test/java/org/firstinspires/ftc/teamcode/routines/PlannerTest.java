@@ -1,6 +1,8 @@
 package org.firstinspires.ftc.teamcode.routines;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.firstinspires.ftc.teamcode.field.Cell;
 import org.firstinspires.ftc.teamcode.field.FieldMap;
@@ -110,6 +112,12 @@ public class PlannerTest {
         Planner.Plan pickup = Planner.decide(s);
         assertEquals(Planner.Kind.COLLECT, pickup.kind);
         assertEquals("far flower", pickup.pickup.name);
+        assertTrue(pickup.why.contains("short dwell"));
+        assertEquals(s.deadlineMs - s.elapsedMs,
+                pickup.ms + Planner.parkMs(pickup.pickup.from), 0.01);
+
+        s.elapsedMs -= 1000;
+        assertFalse(Planner.decide(s).why.contains("short dwell"));
     }
 
     @Test

@@ -197,9 +197,9 @@ public final class FieldMap {
     public static double LINE_SPEED_IN_PER_S = 13;
     public static int LINE_EXPECTED = 4;
 
-    // Approach square, ramp first. The deployed lip reaches about 10.6 in ahead of
-    // centre. Aim 18.35 in off the wall so even a stop 0.25 in early puts the lip
-    // within 4.15 in of the stack. Provisional CAD distances, tune on the field.
+    // Approach square, ramp first. These reference poses are 18.35 in off the wall.
+    // PlannedRoutine brakes before them and creeps up to Planner.FLOWER_EXTRA_REACH_IN
+    // beyond them to knock the bottom Pollen out of the stack.
     public static double FLOWER_FROM_BACK_WALL_IN = 121;
     public static double FLOWER_FROM_ALLIANCE_WALL_IN = 48.6;
     public static double FLOWER_PICKUP_BACK_WALL_IN = 125.65;

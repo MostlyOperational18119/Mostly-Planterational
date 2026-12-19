@@ -41,6 +41,17 @@ public final class Planner {
     public static double DRIVE_OVERHEAD_MS = 800;
     /** Extra time for the separate turn and strafe into the back-wall lane. */
     public static double LINE_ALIGN_MS = 500;
+    /** Extra creep after braking at the nominal flower approach. Calibrate with the ramp down. */
+    private static final double MAX_FLOWER_EXTRA_REACH_IN = 2.5;
+    public static double FLOWER_EXTRA_REACH_IN = MAX_FLOWER_EXTRA_REACH_IN;
+
+    static double flowerExtraReach() {
+        return Math.max(0, Math.min(MAX_FLOWER_EXTRA_REACH_IN, FLOWER_EXTRA_REACH_IN));
+    }
+
+    /** Minimum stationary intake time for a late flower pickup before parking. */
+    public static double FLOWER_MIN_DWELL_MS = 500;
+
     /** Let the ramp swing down while clear of the flower base. */
     public static double FLOWER_DEPLOY_MS = 400;
     /** Aiming, ranging and spin-up before the feed, ms (beyond the settle). */
@@ -132,6 +143,7 @@ public final class Planner {
         Plan best = null;
         Plan carry = null;
         double cheapestPickupMs = Double.POSITIVE_INFINITY;
+        String parkReason = "nothing left to do in time";
         for (FieldMap.Pickup p : s.pickups) {
             if (s.held + p.expected > GameRules.MAX_POSSESSION) continue;   // possession limit
             // A half-percent scale error across the field consumes most of the
@@ -147,9 +159,15 @@ public final class Planner {
             if (step < cheapestPickupMs) {
                 cheapestPickupMs = step;
                 double withPark = step + parkMs(exit);
-                carry = withPark <= left ? new Plan(Kind.COLLECT, null, p, approach, there, step,
-                        String.format("intake + park, %.1fs of %.1fs", withPark / 1000, left / 1000))
-                        : null;
+                // The roller is already running during the extra creep. If time is tight,
+                // trim only the stationary wait, never the drive out or the park reserve.
+                double flexible = p.flower ? Math.max(0, dwellMs(p) - Math.max(0, FLOWER_MIN_DWELL_MS)) : 0;
+                double trim = Math.max(0, withPark - left);
+                carry = trim <= flexible ? new Plan(Kind.COLLECT, null, p, approach, there, step - trim,
+                        String.format("intake + park, %.1fs of %.1fs%s", (withPark - trim) / 1000,
+                                left / 1000, trim > 0 ? ", short dwell" : "")) : null;
+                parkReason = String.format("%s + park needs %.1fs, %.1fs left",
+                        p.name, (withPark - flexible) / 1000, left / 1000);
             }
 
             double after = Double.POSITIVE_INFINITY;
@@ -169,7 +187,7 @@ public final class Planner {
         Pose park = FieldMap.park(s.pose.heading());
         Router.Route there = Router.route(s.pose, park);
         return new Plan(Kind.PARK, null, null, park, there, driveMs(there),
-                s.held > 0 ? "no CELL to shoot in time" : "nothing left to do in time");
+                s.held > 0 ? "no CELL to shoot in time" : parkReason);
     }
 
     /**
@@ -216,8 +234,13 @@ public final class Planner {
                 ? ShootingRoutines.PRELOAD_FEED_MS : ShootingRoutines.FIELD_FEED_MS;
     }
 
+    static double pickupLegMs(FieldMap.Pickup p) {
+        double distance = p.from.distance(p.to) + (p.flower ? flowerExtraReach() : 0);
+        return distance / p.speedInPerS * 1000;
+    }
+
     static double collectMs(FieldMap.Pickup p) {
-        double leg = p.from.distance(p.to) / p.speedInPerS * 1000;
+        double leg = pickupLegMs(p);
         if (p.flower) return FLOWER_DEPLOY_MS + 2 * leg + dwellMs(p) + DRIVE_OVERHEAD_MS;
         return leg + dwellMs(p) + DRIVE_OVERHEAD_MS;
     }
