@@ -5,8 +5,6 @@ import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.CommandBuilder;
 import com.pedropathing.ivy.commands.Commands;
 import com.pedropathing.ivy.groups.Groups;
-import com.pedropathing.math.Pose;
-import com.pedropathing.paths.Path;
 
 import org.firstinspires.ftc.teamcode.Robot;
 import org.firstinspires.ftc.teamcode.field.Alliance;
@@ -45,23 +43,6 @@ public final class ShootingRoutines {
      * so this can be loose; at 42 in, 3° is ~2 in at the target.
      */
     public static double SHOOT_AIM_TOLERANCE_DEG = 3;
-
-    /**
-     * How long {@link #shootIfUpThenPark} gives each step of squaring up after shooting: the
-     * turn in place back to the start's heading, then the short drive back to where it shot
-     * from.
-     */
-    public static double SQUARE_UP_TIMEOUT_MS = 1500;
-
-    /**
-     * How long {@link #shootIfUpThenPark} gives the drive from the shooting spot into the
-     * LOADING ZONE, one path. Must cover the scoring side's, the longer: back under the HIVE
-     * and down to the wall, about 160 in. Cut short under the HIVE, the robot stops there.
-     */
-    public static double PARK_TIMEOUT_MS = 8000;
-
-    /** How long {@link #driveToHiveThenShootAndPark} gives the drive to the HIVE, ~160 in. */
-    public static double TO_HIVE_TIMEOUT_MS = 8000;
 
     /**
      * How long {@link #shootIfUp} watches for its target CELL to read up before giving up on
@@ -119,25 +100,9 @@ public final class ShootingRoutines {
      */
     public static double AUTO_INTAKE_POWER = 0.8;
 
-    /** How long {@link #preloadThenFieldCycle} gives each turn, between shooting and collecting. */
-    public static double FIELD_TURN_TIMEOUT_MS = 2000;
-
     /**
-     * How long {@link #preloadThenFieldCycle} gives the drive from the end pose, along the
-     * alliance wall and round to the HIVE's far end, to shoot the collected pollen: about 140 in.
-     */
-    public static double FIELD_TO_SHOT_TIMEOUT_MS = 6000;
-
-    /**
-     * How long {@link #preloadThenFieldCycle} gives the speed-limited drive to the end pose.
-     * Must cover the leg at {@code AutoPaths.PRELOAD_AND_FIELD_COLLECT_SPEED_IN_PER_S}: about
-     * 47 in, so raise it if that speed goes below about 10 in/s.
-     */
-    public static double FIELD_COLLECT_TIMEOUT_MS = 6000;
-
-    /**
-     * How long the intake keeps running once the robot reaches the end pose, for the last pollen
-     * to come in. There is no sensor to count them. <b>Placeholder.</b>
+     * How long the intake keeps running once the robot reaches the end of a field pickup, for
+     * the last pollen to come in. There is no sensor to count them. <b>Placeholder.</b>
      */
     public static double FIELD_COLLECT_DWELL_MS = 500;
 
@@ -148,46 +113,17 @@ public final class ShootingRoutines {
     public static double FIELD_FEED_MS = 6500;
 
     /**
-     * How long the collected pollen's shot waits once aimed, in range and spun up, before
-     * feeding, for the robot to settle after driving back. The flywheel and aim keep running
-     * through it. <b>Placeholder.</b>
+     * How long a field shot waits once aimed, in range and spun up, before feeding, for the
+     * robot to settle after driving. The flywheel and aim keep running through it.
+     * <b>Placeholder.</b>
      */
     public static double FIELD_SHOOT_SETTLE_MS = 750;
 
     /**
-     * {@link #twoTipWithFlower}: how long the robot gets to square up at the second shooting
-     * spot and turn to face the flower.
-     */
-    public static double FLOWER_TURN_TIMEOUT_MS = 2000;
-
-    /**
-     * {@link #twoTipWithFlower}: how long the speed-limited drive to the flower gets. About
-     * 7 in at {@code AutoPaths.FLOWER_COLLECT_SPEED_IN_PER_S}; raise it if either grows.
-     */
-    public static double FLOWER_COLLECT_TIMEOUT_MS = 2500;
-
-    /**
-     * How long the intake keeps running at the flower, for its pollen to come in. Raised from
+     * How long the intake keeps running at a flower, for its pollen to come in. Raised from
      * 750 by 500 ms: the flower's pollen were not all in. <b>Placeholder.</b>
      */
     public static double FLOWER_COLLECT_DWELL_MS = 1250;
-
-    /** {@link #twoTipWithFlower}: backing off the flower, then turning to shoot; each step. */
-    public static double FLOWER_RETURN_TIMEOUT_MS = 2000;
-
-    /**
-     * How long the flower's pollen is fed. <b>Placeholder</b>: how many the flower gives is not
-     * recorded; this is {@link #FIELD_FEED_MS}'s time per pollen for about two.
-     */
-    public static double FLOWER_FEED_MS = 3500;
-
-    /**
-     * How long {@link #waitToShootThenPark} waits before it checks the CELL, shoots and parks.
-     * What is left of the 30 s autonomous must cover the decision, the shot and the park: up
-     * to 21 s with the timeouts above (1 + 4 + 5 + 1.5 + 1.5 + 8), so with all of them running
-     * out the OpMode's deadline would cut the park short. Normally each step ends well early.
-     */
-    public static double WAIT_BEFORE_SHOOT_MS = 8000;
 
     /**
      * How long the flywheel must <em>stay</em> at speed before the transfer goes to feed speed
@@ -330,197 +266,6 @@ public final class ShootingRoutines {
                 Groups.sequential(
                         Commands.waitUntil(() -> readyToShoot(r, alliance)),
                         feed(r))
-        );
-    }
-
-    /**
-     * The scoring-side preload auto: follows {@code toHive}, built at init, to where it can see {@code target} ({@code shootFrom}, where
-     * {@code toHive} ends), then {@link #shootIfUpThenPark}.
-     * Sequential on purpose (rule 5): it cannot read the CELL until it has arrived. If a leg
-     * times out, the routine carries on from wherever the robot got to.
-     *
-     * @param onDecided see {@link #shootIfUp(Robot, Alliance, Cell, Consumer)}
-     */
-    public static Command driveToHiveThenShootAndPark(Robot r, Alliance alliance, Cell target,
-                                                      Path toHive, Pose shootFrom, Path park,
-                                                      Consumer<Boolean> onDecided) {
-        return Groups.sequential(
-                Timeouts.limit(r.drive.follow(toHive), TO_HIVE_TIMEOUT_MS),
-                shootIfUpThenPark(r, alliance, target, shootFrom, park, onDecided)
-        );
-    }
-
-    /**
-     * {@link #driveToHiveThenShootAndPark} with a wait at the shooting spot: follows
-     * {@code toHive} to {@code shootFrom}, waits there {@link #WAIT_BEFORE_SHOOT_MS}, and only then checks the
-     * CELL, shoots if it is up, and parks. Through the wait the follower keeps holding the
-     * path's end pose, as it does after any {@code follow}. Not {@code Drive.hold} for the
-     * wait: that finishes as soon as the robot is in place.
-     */
-    public static Command driveToHiveThenWaitThenShoot(Robot r, Alliance alliance, Cell target,
-                                                      Path toHive, Pose shootFrom, Path park,
-                                                      Consumer<Boolean> onDecided) {
-        return Groups.sequential(
-                Timeouts.limit(r.drive.follow(toHive), TO_HIVE_TIMEOUT_MS),
-                Commands.waitMs(WAIT_BEFORE_SHOOT_MS),
-                shootIfUpThenPark(r, alliance, target, shootFrom, park, onDecided)
-        );
-    }
-
-    /**
-     * The preload auto: {@link #shootIfUp}, then park — whether it shot or not, since PARK
-     * scores either way. See {@link #squareUpAndPark} for how it leaves.
-     *
-     * <p>Sequential on purpose (rule 5): the robot cannot leave while it is still aiming and
-     * feeding. Each move is bounded; if one times out, the next runs from wherever the robot
-     * got to.
-     *
-     * @param shootFrom where the robot shot from, at the heading to leave with
-     * @param park      built at init, from {@code shootFrom} into the LOADING ZONE
-     * @param onDecided see {@link #shootIfUp(Robot, Alliance, Cell, Consumer)}
-     */
-    public static Command shootIfUpThenPark(Robot r, Alliance alliance, Cell target,
-                                            Pose shootFrom, Path park,
-                                            Consumer<Boolean> onDecided) {
-        return Groups.sequential(
-                shootIfUp(r, alliance, target, onDecided),
-                squareUpAndPark(r, shootFrom, park)
-        );
-    }
-
-    /**
-     * Leaves the shooting spot for the LOADING ZONE without turning near the HIVE. Aiming has
-     * turned the robot and ranging has moved it, and a turned robot's corners swing wider than
-     * a square one (an 18 in square spans 25 in at 45 degrees) — enough to hit the HIVE on a
-     * route the square robot clears. So: turn in place back to {@code shootFrom}'s heading,
-     * drive square back to {@code shootFrom}, and only then follow {@code park}, built at init
-     * with that heading held.
-     */
-    private static Command squareUpAndPark(Robot r, Pose shootFrom, Path park) {
-        return Groups.sequential(
-                squareUp(r, shootFrom),
-                Timeouts.limit(r.drive.follow(park), PARK_TIMEOUT_MS)
-        );
-    }
-
-    /** Turns in place back to {@code shootFrom}'s heading, then drives square back to it. */
-    private static Command squareUp(Robot r, Pose shootFrom) {
-        return Groups.sequential(
-                Timeouts.limit(r.drive.turnTo(shootFrom.heading()), SQUARE_UP_TIMEOUT_MS),
-                Timeouts.limit(r.drive.hold(shootFrom), SQUARE_UP_TIMEOUT_MS)
-        );
-    }
-
-    /**
-     * The audience-side preload + field auto: {@link #shootIfUp} the preload into
-     * {@code target}, collect four pollen, drive round to the HIVE's far end and shoot them into
-     * the other CELL ({@code target.partner()}) if it is up, then park — whether it shot or not,
-     * since PARK scores either way. Scoring the preload should flip the HIVE, putting that CELL
-     * up. Sequential on purpose (rule 5): each step starts where the last one left the robot. A
-     * leg that times out moves on from wherever the robot got to, and the OpMode's deadline
-     * ends whatever is still running, parking included.
-     *
-     * <p>Shooting closes the range, so it does not leave the robot at the start: the turn uses
-     * {@code Drive.hold}, which also drives back there before the path begins.
-     *
-     * @param collectFrom     the start, turned to collect
-     * @param toEnd           built at init, from {@code collectFrom} to the end pose
-     * @param toSecondShot    built at init, from the end pose to {@code secondShotFrom}
-     * @param secondShotFrom  where the collected pollen is shot from, facing the HIVE
-     * @param park            built at init, from {@code secondShotFrom} into the LOADING ZONE
-     * @param onDecided       told at each shot, see {@link #shootIfUp(Robot, Alliance, Cell, Consumer)}
-     */
-    public static Command preloadThenFieldCycle(Robot r, Alliance alliance, Cell target,
-                                                Pose collectFrom, Path toEnd,
-                                                Path toSecondShot, Pose secondShotFrom,
-                                                Path park, Consumer<Boolean> onDecided) {
-        return Groups.sequential(
-                preloadThenFieldShots(r, alliance, target, collectFrom, toEnd, toSecondShot,
-                        onDecided),
-                squareUpAndPark(r, secondShotFrom, park)
-        );
-    }
-
-    /** {@link #preloadThenFieldCycle} up to and including the second shot, without the park. */
-    private static Command preloadThenFieldShots(Robot r, Alliance alliance, Cell target,
-                                                 Pose collectFrom, Path toEnd,
-                                                 Path toSecondShot, Consumer<Boolean> onDecided) {
-        return Groups.sequential(
-                shootIfUp(r, alliance, target, 0, PRELOAD_FEED_MS, onDecided),
-                Timeouts.limit(r.drive.hold(collectFrom), FIELD_TURN_TIMEOUT_MS),
-                Groups.deadline(
-                        Groups.sequential(
-                                Timeouts.limit(r.drive.follow(toEnd), FIELD_COLLECT_TIMEOUT_MS),
-                                Commands.waitMs(FIELD_COLLECT_DWELL_MS)),
-                        r.intake.collect()),
-                Timeouts.limit(r.drive.follow(toSecondShot), FIELD_TO_SHOT_TIMEOUT_MS),
-                shootIfUp(r, alliance, target.partner(), FIELD_SHOOT_SETTLE_MS, FIELD_FEED_MS,
-                        onDecided)
-        );
-    }
-
-    /**
-     * The two-tip audience-side auto: {@link #preloadThenFieldCycle}'s two shots (the preload
-     * into {@code target}, which should tip the HIVE, then the four collected pollen into the
-     * other CELL from past the HIVE's far end), then a third:
-     * <ol>
-     *   <li>square up at the second shooting spot and turn to face the far wall, dropping the
-     *       ramp for the flower ({@code Intake.setFlower});
-     *   <li>drive slowly to the flower with the intake running, and wait there briefly;
-     *   <li>raise the ramp ({@code Intake.setWall}), back off to the spot still facing the far
-     *       wall, and only then turn to face the HIVE — turning at the flower would swing the
-     *       robot's corners into the far wall;
-     *   <li>shoot into {@code target.partner()} again if it is still up. From this spot that is
-     *       the only CELL in range: if the second shot tipped the HIVE back, the up CELL is at
-     *       its far end, and ranging on it would drive the robot into the HIVE. So it skips the
-     *       shot rather than chase it;
-     *   <li>park, whether it shot or not, if the OpMode's deadline leaves time.
-     * </ol>
-     * Sequential on purpose, like {@link #preloadThenFieldCycle}: every step starts where the
-     * last left the robot, and each leg has its own timeout.
-     *
-     * @param flowerTurned  {@code secondShotFrom}, facing the far wall
-     * @param toFlower      built at init, from {@code flowerTurned} to the flower
-     * @param fromFlower    built at init, from the flower back to {@code flowerTurned}
-     */
-    public static Command twoTipWithFlower(Robot r, Alliance alliance, Cell target,
-                                           Pose collectFrom, Path toEnd, Path toSecondShot,
-                                           Pose secondShotFrom, Pose flowerTurned,
-                                           Path toFlower, Path fromFlower, Path park,
-                                           Consumer<Boolean> onDecided) {
-        return Groups.sequential(
-                preloadThenFieldShots(r, alliance, target, collectFrom, toEnd, toSecondShot,
-                        onDecided),
-                squareUp(r, secondShotFrom),
-                Groups.parallel(
-                        Timeouts.limit(r.drive.hold(flowerTurned), FLOWER_TURN_TIMEOUT_MS),
-                        r.intake.setFlower()),
-                Groups.deadline(
-                        Groups.sequential(
-                                Timeouts.limit(r.drive.follow(toFlower), FLOWER_COLLECT_TIMEOUT_MS),
-                                Commands.waitMs(FLOWER_COLLECT_DWELL_MS)),
-                        r.intake.collect()),
-                r.intake.setWall(),
-                Timeouts.limit(r.drive.follow(fromFlower), FLOWER_RETURN_TIMEOUT_MS),
-                Timeouts.limit(r.drive.hold(secondShotFrom), FLOWER_RETURN_TIMEOUT_MS),
-                shootIfUp(r, alliance, target.partner(), FIELD_SHOOT_SETTLE_MS, FLOWER_FEED_MS,
-                        onDecided),
-                squareUpAndPark(r, secondShotFrom, park)
-        );
-    }
-
-    /**
-     * {@link #shootIfUpThenPark}, after first waiting {@link #WAIT_BEFORE_SHOOT_MS} where the
-     * robot starts: the CELL is only checked once the wait is over, so it shoots at whichever
-     * state the HIVE is in then.
-     */
-    public static Command waitToShootThenPark(Robot r, Alliance alliance, Cell target,
-                                            Pose shootFrom, Path park,
-                                            Consumer<Boolean> onDecided) {
-        return Groups.sequential(
-                Commands.waitMs(WAIT_BEFORE_SHOOT_MS),
-                shootIfUp(r, alliance, target, onDecided),
-                squareUpAndPark(r, shootFrom, park)
         );
     }
 
