@@ -105,13 +105,18 @@ fn strafe_coasts() {
 }
 #[test]
 fn ramp_stops_at_flower() {
-    let mut f = field([15.5, 48.6], PI, 0);
+    // Deploying this close swings the lip onto the stacked Pollen, which stop
+    // it well short of lowered and push the robot back, clear of the base.
+    let mut f = field([14.8, 48.6], PI, 0);
     let mut o = IDLE;
     o[3] = 0.8;
     o[5] = 0.75;
-    run(&mut f, 450, o);
-    assert!(f.step(&o).contains("back-flower"));
+    let mut hits = BTreeSet::new();
+    for _ in 0..450 {
+        hits.extend(f.step(&o));
+    }
     assert!(f.q(5) > 1. && f.held.is_empty());
+    assert!(f.state()[0] > 14.8 && hits.is_empty(), "{hits:?}");
 }
 #[test]
 fn nectar_requires_correct_color_and_height() {
@@ -306,4 +311,60 @@ fn float_rolls_farther_than_brake() {
     let (float, brake) = (travel(false), travel(true));
     assert!((float - 6.9).abs() < 0.8, "{float}");
     assert!((brake - 3.).abs() < 0.6, "{brake}");
+}
+
+/// Deploys the ramp at `ramp` well short of a flower, then creeps in with the
+/// intake running until the robot's centre is `stop` in from the wall and
+/// dwells. Returns the obstacles hit and the Pollen held.
+fn approach_flower(flower: usize, ramp: f64, stop: f64) -> (BTreeSet<&'static str>, usize) {
+    // back-flower faces +x, flower (alliance wall) faces -y.
+    let (pos, heading) = [([24., 48.6], PI), ([48.6, 120.], PI / 2.)][flower];
+    let along = |f: &Field| {
+        if flower == 0 {
+            f.state()[0]
+        } else {
+            144. - f.state()[1]
+        }
+    };
+    let mut f = field(pos, heading, 0);
+    let mut o = IDLE;
+    o[5] = ramp;
+    let mut hits = BTreeSet::new();
+    run(&mut f, 500, o);
+    o[3] = 0.8;
+    o[0] = 0.18;
+    for _ in 0..5000 {
+        if along(&f) <= stop {
+            break;
+        }
+        hits.extend(f.step(&o));
+    }
+    o[0] = 0.;
+    for _ in 0..1500 {
+        hits.extend(f.step(&o));
+    }
+    (hits, f.held.len())
+}
+#[test]
+fn ramp_lip_clears_flower_plate_and_takes_pollen() {
+    // PlannedRoutine.FLOWER_RAMP_POSITION, ending inside the window the Java
+    // test checks: chassis short of the base, lip short of the rear support.
+    for flower in [0, 1] {
+        let (hits, held) = approach_flower(flower, 0.73, 15.3);
+        assert!(hits.is_empty(), "{hits:?}");
+        assert!(held >= 1);
+    }
+}
+#[test]
+fn low_ramp_or_overtravel_hits_flower() {
+    let name = ["back-flower", "flower"];
+    for flower in [0, 1] {
+        // Ramp fully lowered: the lip catches the front plate.
+        let hits = approach_flower(flower, 0.75, 15.3).0;
+        assert!(hits.contains(name[flower]), "{hits:?}");
+        // Correct ramp, driven too far: the lip reaches the rear support.
+        assert!(approach_flower(flower, 0.73, 13.5).0.contains(name[flower]));
+        // Ramp folded, driven too far: the chassis meets the base.
+        assert!(approach_flower(flower, 0.08, 13.5).0.contains(name[flower]));
+    }
 }

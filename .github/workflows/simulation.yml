@@ -24,7 +24,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      # Caches Gradle User Home, including the local build cache that
+      # --build-cache fills (each job keeps its own entry), so unchanged
+      # compile tasks come from cache. Written on master only; PRs restore
+      # master's entries. fixed-build-time.gradle keeps BuildConfig stable.
+      - uses: gradle/actions/setup-gradle@v4
       - uses: actions/cache@v6
         id: android-30
         with:
@@ -35,7 +39,7 @@ jobs:
           if [ ! -d "$ANDROID_HOME/platforms/android-30" ] || [ ! -d "$ANDROID_HOME/platforms/android-34" ]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-30' 'platforms;android-34'
           fi
-      - run: ./gradlew :TeamCode:testDebugUnitTest
+      - run: ./gradlew --build-cache -I .github/gradle/fixed-build-time.gradle :TeamCode:testDebugUnitTest
 
   python-tests:
     name: Simulator Python tests
@@ -65,7 +69,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      # Caches Gradle User Home, including the local build cache that
+      # --build-cache fills (each job keeps its own entry), so unchanged
+      # compile tasks come from cache. Written on master only; PRs restore
+      # master's entries. fixed-build-time.gradle keeps BuildConfig stable.
+      - uses: gradle/actions/setup-gradle@v4
       - uses: actions/cache@v6
         id: android-30
         with:
@@ -110,7 +118,7 @@ jobs:
       - name: Compile Java controller and test/build Rust simulator in parallel
         run: |
           set -euo pipefail
-          ./gradlew -q :TeamCode:simulateClasspath &
+          ./gradlew -q --build-cache -I .github/gradle/fixed-build-time.gradle :TeamCode:simulateClasspath &
           gradle_pid=$!
           (cd simulation/native && cargo test --locked && cargo build --locked) &
           rust_pid=$!

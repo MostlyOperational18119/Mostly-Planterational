@@ -90,16 +90,14 @@ def run(name, *args, label=None, expect_contact=False, delay_ms=0, scale=1):
 
 class ControllerTest(unittest.TestCase):
     def check_planner_contacts(self, rows, decisions, flower):
-        # The solid flower box blocks the extra reach above the real lip.
-        # Audience autos also brush the alliance wall at the end of the sweep.
-        # Bound both by maneuver and elapsed time, including intermittent hits.
-        target = "far flower" if flower == "far-flower" else "near flower"
+        # Any flower contact fails: the deployed lip clears the modelled front
+        # plate. Audience autos brush the alliance wall at the end of the
+        # sweep; bound that by maneuver and elapsed time, including
+        # intermittent hits.
         windows = {}
         for (first, event), (end, _) in zip(decisions, decisions[1:]):
             if "COLLECT at back-wall line" in event and flower == "far-flower":
                 windows["alliance"] = (first, end, 0.2, 0.8)
-            if f"COLLECT at {target}" in event:
-                windows[flower] = (first, end, 0, 2.5)
 
         onset = {}
         for i, row in enumerate(rows):

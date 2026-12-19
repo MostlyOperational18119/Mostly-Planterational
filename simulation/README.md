@@ -479,7 +479,7 @@ the current position can turn without translating. Use --seconds to limit a run.
 A controller timeout or --fail-on-contact failure still saves a replay.
 
 ```sh
-# Expected to fail on the estimated flower box
+# Expected to fail on the flower base
 ./simulation/run route --start 10 131 --via 108 136 0 --seconds 2 --fail-on-contact --label flower-direct
 ./simulation/run replay simulation/runs/flower-direct-measured.csv
 
@@ -502,7 +502,15 @@ MuJoCo advances the planar chassis and 3D pieces in 2 ms increments,
 using 0.5 ms substeps while Pollen passes through the launcher. Controller time is
 real elapsed time, with a nominal 5 ms loop. A stall over 50 ms drops excess
 physics time. Repeated runs can vary slightly. The field uses approximate solid
-keep-outs for both HIVEs and boxes measured from Flower Layer B for all four flowers. Full-power translation
+keep-outs for both HIVEs. Each of the four flowers is two boxes from the CAD
+figures in `PlannedRoutineFlowerTest` (distances along the approach, from the
+near wall): a front plate 0.4 in high from the base's front edge at 137.53 in
+to the bottom Pollen's front at 138.64 in, an opening at floor level where that
+Pollen rests (140.04 in), and a full-height rear support from 141.22 in to
+142.66 in, all across the 6.07 in base width. The chassis or a ramp lowered too
+far hits the plate; the lip at `FLOWER_RAMP_POSITION` passes over it into the
+opening. Contacts with either part report as the flower's name, and maps and
+route checks draw the whole footprint. Full-power translation
 speeds follow the team's AutoTune measurements. Mass, yaw inertia, acceleration,
 friction, turn speed and velocity response are provisional. The current model
 applies body forces without simulating individual mecanum rollers. Odometry
@@ -531,21 +539,25 @@ tests, simulator Python tests, and MuJoCo end-to-end checks) on pushes to
 `master`, pull requests and manual runs, cancelling superseded PR runs. It uses
 the measured body without private CAD. `check_runs.py` resolves the Java
 classpath once via `:TeamCode:simulateClasspath` and runs scenarios in parallel
-(use `-j 1` for serial execution). On failure, download the `simulation-runs`
+(use `-j 1` for serial execution). Both Gradle jobs use `gradle/actions/setup-gradle`
+with `--build-cache`, so unchanged `FtcRobotController` and `TeamCode` compile
+tasks (and unchanged unit-test results) come from cache. The cache is saved on
+`master` and restored on pull requests. `.github/gradle/fixed-build-time.gradle`
+pins `BuildConfig.APP_BUILD_TIME`, which otherwise changes on every build and
+defeats the cache. On failure, download the `simulation-runs`
 artifact within seven days and extract it into `simulation/runs/`. Keep the CSV,
 JSON and game NPZ together, then run e.g.
 `./simulation/run replay simulation/runs/auto-red-audience-measured.csv`.
 
 The four planner scenarios check recorded contacts after the run so that a
-known contact cannot hide failures in pickup, shooting or parking. The solid
-flower boxes block the extra 2.5 in of reach above the real flower lip.
-Only contact with the targeted flower during collection is allowed, spanning
-at most 2.5 s. Audience starts also brush the alliance wall during the tape
+known contact cannot hide failures in pickup, shooting or parking. Any flower
+contact fails them: with the flower bases modelled, the planner's extra 2.5 in
+of creep at `FLOWER_RAMP_POSITION` carries the lip over the front plate
+without touching the base. Audience starts also brush the alliance wall during the tape
 sweep. That contact may span at most 0.8 s and must end within 0.2 s of the
 next decision. These limits describe the current simulation and do not
 establish safe clearance on the robot. Use `--fail-on-contact` on an individual
-run for strict detection. Revisit these allowances when modeling the lip or
-changing the sweep.
+run for strict detection. Revisit this allowance when changing the sweep.
 
 The red audience check requires over 0.2 in of back-wall clearance through
 the lane entry, at least two physical pickups and a shot for every collected

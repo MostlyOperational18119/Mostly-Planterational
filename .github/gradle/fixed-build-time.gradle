@@ -1,0 +1,17 @@
+// CI only (gradlew -I). FtcRobotController stamps BuildConfig.APP_BUILD_TIME with the
+// wall clock at configuration time, so its BuildConfig, and with it both modules' javac
+// inputs, differ on every build and never come from the build cache. CI builds are never
+// installed (the value only shows on the About screen), so pin it without editing the
+// upstream build file. The variant API's value replaces the DSL's.
+allprojects {
+    pluginManager.withPlugin('com.android.library') {
+        androidComponents {
+            onVariants(selector().all()) { variant ->
+                def field = variant.getClass().classLoader
+                        .loadClass('com.android.build.api.variant.BuildConfigField')
+                variant.buildConfigFields.put('APP_BUILD_TIME', field.newInstance(
+                        'String', '"1970-01-01T00:00:00.000+0000"', 'Fixed in CI for the build cache'))
+            }
+        }
+    }
+}
