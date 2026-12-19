@@ -55,6 +55,16 @@ const BOXES: [(&str, [f64; 4]); 10] = [
     ("back-flower", [3.905, 48.605, 5.13, 6.07]),
     ("far-flower", [140.095, 95.395, 5.13, 6.07]),
 ];
+// Each flower is a low front plate and a full-height rear support (field.xml);
+// BOXES keeps its whole footprint for maps and route checks.
+const FLOWER_PARTS: [&str; 2] = ["plate", "support"];
+fn geom_names(name: &'static str) -> Vec<String> {
+    if name.ends_with("flower") {
+        FLOWER_PARTS.iter().map(|p| format!("{name}-{p}")).collect()
+    } else {
+        vec![name.into()]
+    }
+}
 pub fn boxes() -> Value {
     let mut m = serde_json::Map::new();
     for (n, b) in BOXES {
@@ -80,7 +90,7 @@ const SLOTS: [(f64, f64); 4] = [(-2.25, 5.54), (-0.12, 3.48), (2.72, 3.48), (5.5
 pub struct Field {
     pub drive: Drive,
     model: Model,
-    obstacles: Vec<i32>,
+    obstacles: Vec<(i32, &'static str)>,
     rubber: i32,
     lip: i32,
     pieces: Vec<i32>,
@@ -147,7 +157,11 @@ impl Field {
         let mut f = Self {
             drive: Drive::default(),
             model,
-            obstacles: BOXES.iter().map(|(n, _)| geom(n)).collect::<Result<_>>()?,
+            obstacles: BOXES
+                .iter()
+                .flat_map(|&(n, _)| geom_names(n).into_iter().map(move |g| (g, n)))
+                .map(|(g, n)| Ok((geom(&g)?, n)))
+                .collect::<Result<_>>()?,
             rubber: geom("rubber")?,
             lip: geom("lip")?,
             pieces: (0..N)
@@ -212,12 +226,10 @@ impl Field {
         }
     }
     fn hits(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.contacts.iter().flatten().filter_map(|g| {
-            self.obstacles
-                .iter()
-                .position(|o| o == g)
-                .map(|j| BOXES[j].0)
-        })
+        self.contacts
+            .iter()
+            .flatten()
+            .filter_map(|g| self.obstacles.iter().find(|(o, _)| o == g).map(|&(_, n)| n))
     }
     fn q(&self, i: i32) -> f64 {
         unsafe { sim_q(self.model.0, i) }

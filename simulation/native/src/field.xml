@@ -17,10 +17,20 @@
     <geom name="alliance" conaffinity="5" type="box" pos="1.8288 3.683 0" size="1.8288 0.0254 .25" />
     <geom name="hive" conaffinity="5" type="box" pos="1.8922999999999999 2.1463 0" size="0.5715 0.3175 .25" />
     <geom name="opposite" conaffinity="5" type="box" pos="1.7652999999999999 1.5112999999999999 0" size="0.5715 0.3175 .25" />
-    <geom name="flower" conaffinity="5" type="box" pos="1.234567 3.558413 0" size="0.077089 0.065151 .25" />
-    <geom name="opposite-flower" conaffinity="5" type="box" pos="2.4230329999999998 0.099187 0" size="0.077089 0.065151 .25" />
-    <geom name="back-flower" conaffinity="5" type="box" pos="0.099187 1.234567 0" size="0.065151 0.077089 .25" />
-    <geom name="far-flower" conaffinity="5" type="box" pos="3.558413 2.4230329999999998 0" size="0.065151 0.077089 .25" />
+    <!-- Flower bases, from the CAD figures in PlannedRoutineFlowerTest (distances along the
+         approach from the near wall): the base starts 137.53 in out with a front plate 0.4 in
+         high, open at floor level from the bottom Pollen's front (138.64 in; it rests on the
+         floor at 140.04 in) to the rear support (141.22 in), which stands full height to
+         142.66 in. The deployed ramp lip passes over the plate and into the opening; the
+         chassis, or a lip lowered too far, still hits the plate. -->
+    <geom name="flower-plate" conaffinity="5" type="box" pos="1.234567 3.507359 0" size="0.077089 0.014097 0.01016" />
+    <geom name="flower-support" conaffinity="5" type="box" pos="1.234567 3.605276 0" size="0.077089 0.018288 0.25" />
+    <geom name="opposite-flower-plate" conaffinity="5" type="box" pos="2.423033 0.150241 0" size="0.077089 0.014097 0.01016" />
+    <geom name="opposite-flower-support" conaffinity="5" type="box" pos="2.423033 0.052324 0" size="0.077089 0.018288 0.25" />
+    <geom name="back-flower-plate" conaffinity="5" type="box" pos="0.150241 1.234567 0" size="0.014097 0.077089 0.01016" />
+    <geom name="back-flower-support" conaffinity="5" type="box" pos="0.052324 1.234567 0" size="0.018288 0.077089 0.25" />
+    <geom name="far-flower-plate" conaffinity="5" type="box" pos="3.507359 2.423033 0" size="0.014097 0.077089 0.01016" />
+    <geom name="far-flower-support" conaffinity="5" type="box" pos="3.605276 2.423033 0" size="0.018288 0.077089 0.25" />
     <body name="robot">
       <inertial mass="12.0" pos="0 0 0" diaginertia=".25 .25 0.32" />
       <joint type="slide" axis="1 0 0" />
