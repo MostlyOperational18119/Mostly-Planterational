@@ -1,0 +1,75 @@
+name: Robot simulation
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  simulation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MUJOCO_DIR: ${{ github.workspace }}/simulation/mujoco
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5' # Bundled SDL2, as in simulation/run
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install Android platforms for FtcRobotController and TeamCode
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-30' 'platforms;android-34'
+      - run: ./gradlew :TeamCode:testDebugUnitTest
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: simulation/requirements.txt
+      - run: python -m pip install -r simulation/requirements.txt
+      - run: python -m unittest discover -s simulation -v
+
+      - uses: actions/cache@v6
+        id: mujoco
+        with:
+          path: simulation/mujoco
+          key: mujoco-4.1.0-linux-x86_64
+      - name: Install MuJoCo native SDK
+        if: steps.mujoco.outputs.cache-hit != 'true'
+        run: |
+          curl -fLsS --retry 3 -o mujoco.tar.gz https://github.com/google-deepmind/mujoco/releases/download/4.1.0/mujoco-4.1.0-linux-x86_64.tar.gz
+          echo '37ccefc17bbd880239337c1a51622140b19287769130acb619ceccf921eae8a7  mujoco.tar.gz' | sha256sum -c -
+          mkdir -p "$MUJOCO_DIR"
+          tar -xzf mujoco.tar.gz --strip-components=1 -C "$MUJOCO_DIR"
+
+      - name: Install build dependencies for bundled SDL2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake libx11-dev libxext-dev libgl-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: simulation/native
+      - name: Test and build simulator
+        working-directory: simulation/native
+        run: |
+          cargo test --locked
+          cargo build --locked
+      - name: Run Java controller against MuJoCo
+        env:
+          SIM_EXECUTABLE: ${{ github.workspace }}/simulation/native/target/debug/field-sim
+        run: python simulation/check_runs.py -v
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: simulation-runs
+          path: simulation/runs/
+          if-no-files-found: ignore
+          retention-days: 7
