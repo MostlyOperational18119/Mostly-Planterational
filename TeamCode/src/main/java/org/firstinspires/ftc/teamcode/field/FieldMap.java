@@ -153,6 +153,27 @@ public final class FieldMap {
     }
 
     /**
+     * The physical {@link Cell} facing {@code spotSide} in {@code alliance}'s rotated field frame.
+     * The alliance frame turns 180° for blue, so blue's back wall is the arena's far wall: red's
+     * back-wall spot ({@link Cell.Side#AUDIENCE}) faces {@link Cell#RED_AUDIENCE}, while blue's
+     * faces {@link Cell#BLUE_FAR}, and vice versa.
+     */
+    public static Cell cellForSpot(Alliance alliance, Cell.Side spotSide) {
+        Cell.Side physical = alliance == Alliance.BLUE
+                ? (spotSide == Cell.Side.AUDIENCE ? Cell.Side.FAR : Cell.Side.AUDIENCE)
+                : spotSide;
+        return Cell.of(alliance, physical);
+    }
+
+    /** Inverse of {@link #cellForSpot}: which alliance-frame spot side faces {@code cell}. */
+    public static Cell.Side spotSideOf(Cell cell) {
+        if (cell == null) return null;
+        return cell.alliance == Alliance.BLUE
+                ? (cell.side == Cell.Side.AUDIENCE ? Cell.Side.FAR : Cell.Side.AUDIENCE)
+                : cell.side;
+    }
+
+    /**
      * A place where pieces lie at the start: drive to {@code from}, then slowly along a
      * straight line to {@code to} with the intake running, heading held at {@code from}'s.
      */

@@ -9,12 +9,17 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.utils.Angle;
 
 import org.firstinspires.ftc.teamcode.field.Alliance;
+import org.firstinspires.ftc.teamcode.field.Cell;
 import org.firstinspires.ftc.teamcode.field.FieldMap;
 import org.firstinspires.ftc.teamcode.field.GameRules;
 import org.firstinspires.ftc.teamcode.field.Router;
+import org.firstinspires.ftc.teamcode.sim.FakeVisionSource;
+import org.firstinspires.ftc.teamcode.sim.OuttakeTuning;
 import org.firstinspires.ftc.teamcode.sim.SimRobot;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.subsystems.Mirror;
+import org.firstinspires.ftc.teamcode.subsystems.Outtake;
+import org.firstinspires.ftc.teamcode.util.RangeController;
 import org.firstinspires.ftc.teamcode.vision.MirrorFrame;
 import org.firstinspires.ftc.teamcode.vision.MirrorWorld;
 import org.junit.Test;
@@ -328,5 +333,50 @@ public class PlannedRoutineTest {
         assertTrue("not parked at " + sim.pose() + " " + plans,
                 GameRules.parked(FieldMap.footprint(sim.pose())));
         return plans;
+    }
+
+    @Test
+    public void blueAudienceStartShootsAtBlueFarWithoutCrossingTheField() {
+        // Blue's back wall is the arena's far wall, so Start.AUDIENCE faces BLUE_FAR (tags 42-45).
+        // Seeing BLUE_FAR up must shoot right away from audience spot instead of crossing to far spot.
+        double savedSpin = Outtake.SPIN_UP_MS, savedGate = ShootingRoutines.GATE_SETTLE_MS;
+        double savedSettle = ShootingRoutines.FIELD_SHOOT_SETTLE_MS;
+        double savedFeed = ShootingRoutines.PRELOAD_FEED_MS;
+        OuttakeTuning tuning = OuttakeTuning.pinForTests();
+        Outtake.SPIN_UP_MS = 0;
+        ShootingRoutines.GATE_SETTLE_MS = 0;
+        ShootingRoutines.FIELD_SHOOT_SETTLE_MS = 0;
+        ShootingRoutines.PRELOAD_FEED_MS = 150;
+        try {
+            SimRobot sim = new SimRobot(FieldMap.Start.AUDIENCE.pose());
+            sim.camera.online = true;
+            double d = RangeController.SHOT_DISTANCE_IN;
+            sim.camera.sample = new FakeVisionSource.Frame(System.currentTimeMillis(), 0)
+                    .cluster(Cell.BLUE_FAR, d, 0, 49).build();
+            sim.robot.initCycle();
+
+            List<String> plans = new ArrayList<>();
+            List<Boolean> decided = new ArrayList<>();
+            Command routine = PlannedRoutine.build(sim.robot, Alliance.BLUE, 15_000,
+                    decided::add, plans::add);
+            routine.schedule();
+            boolean[] fed = {false};
+            assertTrue("never shot at BLUE_FAR: " + plans, sim.cycleUntil(() -> {
+                sim.camera.sample = new FakeVisionSource.Frame(System.currentTimeMillis(), 0)
+                        .cluster(Cell.BLUE_FAR, d, 0, 49).build();
+                fed[0] |= sim.robot.transfer.running();
+                return !decided.isEmpty() && fed[0];
+            }, 3000));
+            assertTrue(plans.toString(), plans.get(0).contains("SHOOT at audience spot"));
+            assertTrue("skipped shot at BLUE_FAR", decided.get(0));
+            assertTrue("crossed field to " + sim.pose(), sim.pose().x() < 30);
+            routine.cancel();
+        } finally {
+            Outtake.SPIN_UP_MS = savedSpin;
+            ShootingRoutines.GATE_SETTLE_MS = savedGate;
+            ShootingRoutines.FIELD_SHOOT_SETTLE_MS = savedSettle;
+            ShootingRoutines.PRELOAD_FEED_MS = savedFeed;
+            tuning.restore();
+        }
     }
 }

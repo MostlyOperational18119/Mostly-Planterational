@@ -175,7 +175,8 @@ final class SimPlanner {
         double dy = 84.75 - pose.y();
         double z = 43.95 - side * 15.5 * Math.sin(angle) - 3 * Math.cos(angle);
         double c = Math.cos(pose.heading()), s = Math.sin(pose.heading());
-        Cell cell = Cell.of(alliance, side < 0 ? Cell.Side.AUDIENCE : Cell.Side.FAR);
+        // alliance x < 72 is the alliance's back wall (RED_AUDIENCE on red, BLUE_FAR on blue).
+        Cell cell = FieldMap.cellForSpot(alliance, side < 0 ? Cell.Side.AUDIENCE : Cell.Side.FAR);
         for (int i = 0; i < 4; i++) {
             double lateral = dy - side * Cell.tagOffset(i);
             double x = c * dx + s * lateral, y = c * lateral - s * dx;

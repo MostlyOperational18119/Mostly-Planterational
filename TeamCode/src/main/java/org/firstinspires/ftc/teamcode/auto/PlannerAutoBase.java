@@ -39,12 +39,13 @@ public abstract class PlannerAutoBase extends AutoBase {
     private String plan;
 
     /**
-     * The CELL facing the robot at the start: the HIVE's audience CELL from the audience start;
-     * from the scoring corner the camera sees none, and the near one is the far CELL.
+     * The physical CELL facing the robot at the start: the back-wall CELL ({@code RED_AUDIENCE}
+     * / {@code BLUE_FAR}) from {@code Start.AUDIENCE}, and the far-end CELL ({@code RED_FAR} /
+     * {@code BLUE_AUDIENCE}) from {@code Start.SCORING}.
      */
     @Override
     protected Cell target() {
-        return Cell.of(alliance(), start == FieldMap.Start.AUDIENCE
+        return FieldMap.cellForSpot(alliance(), start == FieldMap.Start.AUDIENCE
                 ? Cell.Side.AUDIENCE : Cell.Side.FAR);
     }
 
@@ -63,7 +64,7 @@ public abstract class PlannerAutoBase extends AutoBase {
                     ? FieldMap.Start.SCORING : FieldMap.Start.AUDIENCE;
         }
         Cell up = robot.vision.upCell(alliance());
-        Cell.Side upSide = up == null ? null : up.side;
+        Cell.Side upSide = FieldMap.spotSideOf(up);
         if (!previewed || start != previewStart || upSide != previewUp) {
             preview = PlannerAutos.firstPlan(start, upSide, AUTO_DEADLINE_MS).toString();
             previewStart = start;

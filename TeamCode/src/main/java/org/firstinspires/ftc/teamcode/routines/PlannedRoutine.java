@@ -244,10 +244,10 @@ public final class PlannedRoutine {
         }
     }
 
-    /** Believes whichever CELL vision sees up, until the next shot. */
+    /** Believes whichever CELL vision sees up, mapped into the alliance frame, until the next shot. */
     private void see() {
         Cell seen = r.vision.upCell(alliance);
-        if (seen != null) situation.up = seen.side;
+        if (seen != null) situation.up = FieldMap.spotSideOf(seen);
     }
 
     /** The mirror's collectible balls, when the pose and the camera can be trusted. */
@@ -306,7 +306,8 @@ public final class PlannedRoutine {
             case SHOOT:
                 return Groups.sequential(drive,
                         Commands.instant(() -> ShootingRoutines.lastFeed = ""),
-                        ShootingRoutines.shootIfUp(r, alliance, Cell.of(alliance, p.spot.cell),
+                        ShootingRoutines.shootIfUp(r, alliance,
+                                FieldMap.cellForSpot(alliance, p.spot.cell),
                                 ShootingRoutines.FIELD_SHOOT_SETTLE_MS,
                                 Planner.feedMs(situation.held), will -> {
                                     shot = will;

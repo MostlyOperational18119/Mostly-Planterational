@@ -78,13 +78,18 @@ public class SimPlannerTest {
             auto.observe(sim, frame);
             Vision vision = sim.robot.vision;
             vision.read();
-            assertEquals(Cell.of(alliance, Cell.Side.AUDIENCE), vision.upCell(alliance));
+            // Alliance back wall faces RED_AUDIENCE on red and BLUE_FAR on blue (180° symmetry).
+            Cell expectedNear = alliance == Alliance.RED ? Cell.RED_AUDIENCE : Cell.BLUE_FAR;
+            Cell expectedFar = alliance == Alliance.RED ? Cell.RED_FAR : Cell.BLUE_AUDIENCE;
+            assertEquals(expectedNear, vision.upCell(alliance));
+            assertEquals(Cell.Side.AUDIENCE, FieldMap.spotSideOf(vision.upCell(alliance)));
             assertEquals(49.4, vision.targetDistance(alliance), 0.1);
             frame[15] *= -1;
             frame[0] = sign * 5;
             auto.observe(sim, frame);
             vision.read();
-            assertEquals(Cell.of(alliance, Cell.Side.FAR), vision.upCell(alliance));
+            assertEquals(expectedFar, vision.upCell(alliance));
+            assertEquals(Cell.Side.FAR, FieldMap.spotSideOf(vision.upCell(alliance)));
             assertNull(vision.sighting(vision.upCell(alliance)));
             sim.follower.update();
             assertEquals(auto.start.x() + 5, sim.pose().x(), 1e-6);
