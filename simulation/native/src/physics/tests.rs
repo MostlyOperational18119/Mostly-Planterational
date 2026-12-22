@@ -317,7 +317,7 @@ fn float_rolls_farther_than_brake() {
 /// intake running until the robot's centre is `stop` in from the wall and
 /// dwells. Returns the obstacles hit and the Pollen held.
 fn approach_flower(flower: usize, ramp: f64, stop: f64) -> (BTreeSet<&'static str>, usize) {
-    approach_flower_with_arm(flower, INTAKE_POLLEN, ramp, stop)
+    approach_flower_with_arm(flower, INTAKE_UP, ramp, stop)
 }
 fn approach_flower_with_arm(
     flower: usize,
@@ -362,8 +362,11 @@ fn ramp_lip_clears_flower_plate_and_takes_pollen() {
         let (hits, held) = approach_flower(flower, 0.73, 15.3);
         assert!(hits.is_empty(), "{hits:?}");
         assert!(held >= 1);
-        // Leaving the intake rotated up does not collect from the flower.
-        assert_eq!(approach_flower_with_arm(flower, INTAKE_UP, 0.73, 15.3).1, 0);
+        // Lowering the intake arm blocks the flower approach instead of collecting.
+        assert_eq!(
+            approach_flower_with_arm(flower, INTAKE_POLLEN, 0.73, 15.3).1,
+            0
+        );
     }
 }
 #[test]
@@ -375,9 +378,7 @@ fn low_ramp_or_overtravel_hits_flower() {
         assert!(hits.contains(name[flower]), "{hits:?}");
         // Correct ramp, driven too far: the lip reaches the rear support.
         assert!(approach_flower(flower, 0.73, 13.5).0.contains(name[flower]));
-        // Ramp and intake folded (travel state), driven too far: the chassis meets the base.
-        assert!(approach_flower_with_arm(flower, INTAKE_UP, 0.08, 13.5)
-            .0
-            .contains(name[flower]));
+        // Ramp folded, driven too far: the chassis meets the base.
+        assert!(approach_flower(flower, 0.08, 13.5).0.contains(name[flower]));
     }
 }

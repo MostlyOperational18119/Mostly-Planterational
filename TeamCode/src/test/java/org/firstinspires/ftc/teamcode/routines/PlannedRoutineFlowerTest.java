@@ -85,7 +85,7 @@ public class PlannedRoutineFlowerTest {
             sim.cycles(4);
             assertFalse(sim.drivetrain.isCommandingMotion());
             assertEquals(PlannedRoutine.FLOWER_RAMP_POSITION, sim.rampServo.position(), 0);
-            assertEquals(Intake.INTAKE_POLLEN, sim.intakeServo.position(), 0);
+            assertEquals(Intake.INTAKE_UP, sim.intakeServo.position(), 0);
             // Front lip projects toward the stack, with clearance for the base.
             Pose p = sim.pose();
             // CAD ramp pivot, lip centre, half extents and provisional servo travel

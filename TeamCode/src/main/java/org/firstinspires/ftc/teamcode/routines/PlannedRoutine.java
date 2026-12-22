@@ -655,7 +655,7 @@ public final class PlannedRoutine {
                 Timeouts.command(timeout),
                 openLoop(r, () -> -FLOWER_DRIVE_POWER, () -> 0, ax, ay, from.heading()));
         return Groups.sequential(
-                Groups.parallel(r.intake.setForPollen(), r.intake.setRamp(() -> FLOWER_RAMP_POSITION)),
+                Groups.parallel(r.intake.intakeServoStart(), r.intake.setRamp(() -> FLOWER_RAMP_POSITION)),
                 Commands.waitMs(Planner.FLOWER_DEPLOY_MS),
                 Groups.deadline(Groups.sequential(
                         Groups.race(approach, Commands.waitUntil(timeToRetreat)), reportEnd,

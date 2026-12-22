@@ -59,7 +59,7 @@ public class Intake implements Subsystem {
     /** {@code "ramp"} servo: lowered, for flowers. Smaller is higher (0.8 sat too low). */
     public static double RAMP_DOWN = 0.75;
     /**
-     * {@code "intakeServo"}: raised, where it starts and for travel ({@link #setWall()}).
+     * {@code "intakeServo"}: raised, for flowers ({@link #setFlower()}) and travel ({@link #setWall()}).
      */
     public static double INTAKE_UP = 0.15;
     /** {@code "intakeServo"}: set for nectar. */
@@ -244,15 +244,15 @@ public class Intake implements Subsystem {
     }
 
     /**
-     * Sets up for flowers: lowers the ramp ({@link #RAMP_DOWN}) and sets {@code "intakeServo"}
-     * for pollen ({@link #INTAKE_POLLEN}), both at once. Instant, like the other servo commands,
-     * and requires both servos, so it replaces any command running either one; it does not end
-     * {@link #collect()}.
+     * Sets up for flowers: lowers the ramp ({@link #RAMP_DOWN}) and raises {@code "intakeServo"}
+     * ({@link #INTAKE_UP}), both at once, so the intake arm stays clear of the flower cage.
+     * Instant, like the other servo commands, and requires both servos, so it replaces any
+     * command running either one; it does not end {@link #collect()}.
      */
     public CommandBuilder setFlower() {
         return Commands.instant(() -> {
                     rampPosition = clamp(RAMP_DOWN);
-                    intakeServoPosition = clamp(INTAKE_POLLEN);
+                    intakeServoPosition = clamp(INTAKE_UP);
                 })
                 .requiring(rampRequirement, intakeServoRequirement);
     }

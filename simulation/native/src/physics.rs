@@ -348,7 +348,7 @@ impl Field {
         if self.v(4) > -2. {
             return None;
         }
-        if self.q(3) < 0.09 && target < 0.04 && self.q(5) < -0.155 {
+        if self.q(3) > 1.88 && self.q(5) < -0.155 {
             let forward = DVec2::from_angle(self.q(2));
             let lip = self.geom(self.lip);
             for flower in FLOWERS.map(DVec2::from_array) {

@@ -92,18 +92,24 @@ public class IntakeTest {
     }
 
     @Test
-    public void setFlowerLowersTheRampAndSetsTheIntakeForPollenTogether() {
-        Command collect = intake.collect();
-        collect.schedule();
-        cycle();
-        Command flower = intake.setFlower();
-        flower.schedule();
-        cycle();
-        cycle();
-        assertFalse(flower.isScheduled());
-        assertTrue(collect.isScheduled());
-        assertEquals(Intake.RAMP_DOWN, ramp.position(), 0.0);
-        assertEquals(Intake.INTAKE_POLLEN, intakeServo.position(), 0.0);
+    public void setFlowerLowersTheRampAndRaisesTheIntakeTogether() {
+        double original = Intake.INTAKE_UP;
+        try {
+            Intake.INTAKE_UP = 0.5;     // off where the constructor put it, so the move shows
+            Command collect = intake.collect();
+            collect.schedule();
+            cycle();
+            Command flower = intake.setFlower();
+            flower.schedule();
+            cycle();
+            cycle();
+            assertFalse(flower.isScheduled());
+            assertTrue(collect.isScheduled());
+            assertEquals(Intake.RAMP_DOWN, ramp.position(), 0.0);
+            assertEquals(0.5, intakeServo.position(), 0.0);
+        } finally {
+            Intake.INTAKE_UP = original;
+        }
     }
 
     @Test
