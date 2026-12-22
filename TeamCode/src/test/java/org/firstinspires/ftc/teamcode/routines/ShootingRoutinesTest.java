@@ -48,7 +48,7 @@ public class ShootingRoutinesTest {
         ShootingRoutines.PRELOAD_FEED_MS = 5000;
         ShootingRoutines.RANGE_TIMEOUT_MS = 4000;
         ShootingRoutines.AUTO_INTAKE_POWER = 0.8;
-        ShootingRoutines.GATE_SETTLE_MS = 500;
+        ShootingRoutines.GATE_SETTLE_MS = 200;
         tuning.restore();
     }
 
@@ -520,5 +520,37 @@ public class ShootingRoutinesTest {
         sim.cycle();
         assertEquals(OutGate.CLOSED_POSITION, sim.outGateServo.position(), 0.0);
         assertEquals(Transfer.IDLE_POWER, sim.transferMotor.power(), 0.0);
+    }
+
+    @Test
+    public void teleopShootFeedsImmediatelyWhenFlywheelSettledWhileAiming() {
+        Outtake.TARGET_RPM = 2450;
+        ShootingRoutines.GATE_SETTLE_MS = 400;
+        sim.camera.online = true;
+        // Start well off-angle so aiming takes longer than GATE_SETTLE_MS while the flywheel
+        // is already spun up and settled.
+        double tx = 0, ty = RangeController.SHOT_DISTANCE_IN;
+        setRpm(2450);
+        Command shoot = ShootingRoutines.teleopShoot(sim.robot, Alliance.RED,
+                () -> 0, () -> 0, () -> 0);
+        see(tx, ty);
+        sim.cycle();
+        shoot.schedule();
+
+        long aimedAt = 0, deadline = System.nanoTime() + 5_000_000_000L;
+        while (!sim.robot.transfer.running() && System.nanoTime() < deadline) {
+            see(tx, ty);
+            sim.cycle();
+            if (aimedAt == 0 && ShootingRoutines.readyToShoot(sim.robot, Alliance.RED)
+                    && sim.robot.outtake.settledFor(ShootingRoutines.GATE_SETTLE_MS)) {
+                aimedAt = System.nanoTime();
+            }
+        }
+        assertTrue("never fed", sim.robot.transfer.running());
+        assertTrue("never finished aiming", aimedAt != 0);
+        double lagMs = (System.nanoTime() - aimedAt) / 1e6;
+        assertTrue("waited " + lagMs + " ms after aiming despite already-settled flywheel",
+                lagMs < 100);
+        shoot.cancel();
     }
 }
