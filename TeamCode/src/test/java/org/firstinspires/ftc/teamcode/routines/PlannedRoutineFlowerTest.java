@@ -85,6 +85,7 @@ public class PlannedRoutineFlowerTest {
             sim.cycles(4);
             assertFalse(sim.drivetrain.isCommandingMotion());
             assertEquals(PlannedRoutine.FLOWER_RAMP_POSITION, sim.rampServo.position(), 0);
+            assertEquals(Intake.INTAKE_POLLEN, sim.intakeServo.position(), 0);
             // Front lip projects toward the stack, with clearance for the base.
             Pose p = sim.pose();
             // CAD ramp pivot, lip centre, half extents and provisional servo travel
@@ -106,6 +107,7 @@ public class PlannedRoutineFlowerTest {
             sim.cycles(3);
             assertEquals(0, sim.pose().distance(flower.from), 1.5);
             assertEquals(Intake.RAMP_UP, sim.rampServo.position(), 0);
+            assertEquals(Intake.INTAKE_UP, sim.intakeServo.position(), 0);
         }
     }
 
@@ -121,7 +123,7 @@ public class PlannedRoutineFlowerTest {
         sim.cycles(3);
         assertTrue(reports.toString(), reports.get(0).contains("in range"));
         assertFalse(sim.drivetrain.isCommandingMotion());
-        assertEquals(flower.to.y() + 2.5, sim.pose().y(), 0.1);
+        assertEquals(flower.to.y() + Planner.FLOWER_EXTRA_REACH_IN, sim.pose().y(), 0.15);
         pickup.cancel();
     }
 
@@ -130,7 +132,7 @@ public class PlannedRoutineFlowerTest {
         double saved = Planner.FLOWER_EXTRA_REACH_IN;
         try {
             FieldMap.Pickup flower = FieldMap.pickups().get(2);
-            Planner.FLOWER_EXTRA_REACH_IN = 3;
+            Planner.FLOWER_EXTRA_REACH_IN = 4;
             for (boolean blocked : new boolean[]{false, true}) {
                 SimRobot sim = new SimRobot(flower.from);
                 List<String> reports = new ArrayList<>();
@@ -149,7 +151,7 @@ public class PlannedRoutineFlowerTest {
                     assertEquals(flower.to.x() + 0.3, sim.pose().x(), 0.15);
                 } else {
                     assertTrue(reports.toString(), reports.get(0).contains("in range"));
-                    assertEquals(flower.to.x() + 2.5, sim.pose().x(), 0.1);
+                    assertEquals(flower.to.x() + 3.5, sim.pose().x(), 0.15);
                 }
                 pickup.cancel();
             }

@@ -331,11 +331,11 @@ dwell and pull clear before folding. The planner budgets the return to the
 staging pose, so a late second shot can lead directly to park. Both approaches
 target 18.35 in from the wall. The planner budgets 6 in/s. The original
 speed-limited follower asked for about 0.09 power and stalled under the
-provisional forward friction. The short flower legs now use 0.18 power,
-dropping to 0.14 in the final 2 in. At 0.68 in remaining, the robot brakes
-for 200 ms and checks whether it still needs to move to within 0.30 in.
+provisional forward friction. The short flower legs now use 0.22 power,
+dropping to 0.16 in the final 2 in before the extra-reach target. At 0.68 in
+remaining, the robot brakes for 200 ms and finishes at 0.16 power if needed.
 Progress is measured along the approach axis so a sideways error cannot
-keep the robot pushing past the flower. The robot backs out at 0.18 power.
+keep the robot pushing past the flower. The robot backs out at 0.22 power.
 Each leg has a timeout. If the retreat ends outside the staging pose tolerance, the
 routine stops with the ramp down and skips parking to avoid turning into
 the flower.
@@ -590,9 +590,9 @@ JSON and game NPZ together, then run e.g.
 
 The four planner scenarios check recorded contacts after the run so that a
 known contact cannot hide failures in pickup, shooting or parking. Any flower
-contact fails them: with the flower bases modelled, the planner's extra 2.5 in
-of creep at `FLOWER_RAMP_POSITION` carries the lip over the front plate
-without touching the base. Audience starts also brush the alliance wall during the tape
+contact fails them: with the flower bases modelled, the planner's extra 2.8 in
+of reach at `FLOWER_RAMP_POSITION` carries the lip over the front plate and
+under the bottom pollen without touching the base or rear uprights. Audience starts also brush the alliance wall during the tape
 sweep. That contact may span at most 0.8 s and must end within 0.2 s of the
 next decision. These limits describe the current simulation and do not
 establish safe clearance on the robot. Use `--fail-on-contact` on an individual

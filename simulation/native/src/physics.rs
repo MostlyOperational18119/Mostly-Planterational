@@ -20,6 +20,9 @@ const N: usize = 56;
 const BALL: i32 = 22; // scalar joints first, then 56 free joints in field.xml
 pub const GATE_CLOSED: f64 = 0.74;
 pub const GATE_OPEN: f64 = 0.90;
+pub const INTAKE_UP: f64 = 0.15;
+pub const INTAKE_NECTAR: f64 = 0.67;
+pub const INTAKE_POLLEN: f64 = 0.76;
 type Sim = *mut c_void;
 extern "C" {
     fn sim_new(xml: *const c_char, error: *mut c_char, cap: i32) -> Sim;
@@ -345,19 +348,19 @@ impl Field {
         if self.v(4) > -2. {
             return None;
         }
-        if self.q(3) > 1.88 && self.q(5) < -0.155 {
+        if self.q(3) < 0.09 && target < 0.04 && self.q(5) < -0.155 {
             let forward = DVec2::from_angle(self.q(2));
             let lip = self.geom(self.lip);
             for flower in FLOWERS.map(DVec2::from_array) {
                 let d = flower - lip;
                 let u = forward.dot(d);
-                if u > 0. && u < 4.15 && forward.perp().dot(d).abs() < 4.5 {
+                if u > -0.8 && u < 4.15 && forward.perp().dot(d).abs() < 4.5 {
                     if let Some(i) = (0..N).find(|&i| {
                         kind(i) == 0
                             && !self.supply.contains(&i)
                             && !self.held.contains(&i)
-                            && self.ball(i).z < 2.
-                            && self.ball(i).truncate().distance(flower) < 1.
+                            && self.ball(i).z < 2.8
+                            && self.ball(i).truncate().distance(flower) < 1.2
                     }) {
                         return Some(i);
                     }
@@ -479,10 +482,10 @@ impl Field {
             powered[i] *= self.drive.volts / 12.;
         }
         let o = &powered;
-        let arm = if o[4] < 0.78 {
-            2. - 1.73 * ((o[4] - 0.15) / 0.63).clamp(0., 1.)
+        let arm = if o[4] < INTAKE_NECTAR {
+            2. - 1.73 * ((o[4] - INTAKE_UP) / (INTAKE_NECTAR - INTAKE_UP)).clamp(0., 1.)
         } else {
-            0.27 * (1. - ((o[4] - 0.78) / 0.09).clamp(0., 1.))
+            0.27 * (1. - ((o[4] - INTAKE_NECTAR) / (INTAKE_POLLEN - INTAKE_NECTAR)).clamp(0., 1.))
         };
         let ramp = 2.1 - 2.335 * ((o[5] - 0.08) / 0.67).clamp(0., 1.);
         for (i, x) in [arm, ramp].into_iter().enumerate() {

@@ -106,8 +106,8 @@ public final class PlannedRoutine {
     public static double FLOWER_RAMP_POSITION = 0.73;
 
     /** Direct power for starting and backing away, easing off near the flower base. */
-    public static double FLOWER_DRIVE_POWER = 0.18;
-    public static double FLOWER_CREEP_POWER = 0.14;
+    public static double FLOWER_DRIVE_POWER = 0.22;
+    public static double FLOWER_CREEP_POWER = 0.16;
 
     /** One bounded adjustment at the flower staging pose, with the ramp still up. */
     public static double FLOWER_ALIGN_MS = 700;
@@ -609,40 +609,45 @@ public final class PlannedRoutine {
         };
         double extra = Planner.flowerExtraReach();
         java.util.function.DoubleSupplier left = () -> length - progress.getAsDouble();
+        java.util.function.DoubleSupplier targetLeft = () -> length + extra - progress.getAsDouble();
         double timeout = Planner.pickupLegMs(pickup) + Planner.DRIVE_OVERHEAD_MS;
-        // Keep the original braking point. Only the final low-power move gets extra reach.
         // Stop promptly if the lip meets the base or the drive cannot break away.
-        double[] last = new double[1];
-        long[] movedAt = new long[1];
-        Command stalled = Command.build().setStart(() -> {
-            last[0] = progress.getAsDouble();
-            movedAt[0] = System.nanoTime();
-        }).setDone(() -> {
-            double now = progress.getAsDouble();
-            if (now >= last[0] + 0.1) {
-                last[0] = now;
+        java.util.function.Supplier<Command> stallGuard = () -> {
+            double[] last = new double[1];
+            long[] movedAt = new long[1];
+            return Command.build().setStart(() -> {
+                last[0] = progress.getAsDouble();
                 movedAt[0] = System.nanoTime();
-            }
-            return System.nanoTime() - movedAt[0] >= 180_000_000L;
-        });
-        // At ~6 in/s the ramp travels another ~0.4 in under BRAKE. Let it
-        // settle, then finish at low power only if it stopped short of reach.
+            }).setDone(() -> {
+                double now = progress.getAsDouble();
+                if (now >= last[0] + 0.1) {
+                    last[0] = now;
+                    movedAt[0] = System.nanoTime();
+                }
+                return System.nanoTime() - movedAt[0] >= 250_000_000L;
+            });
+        };
+        // Drive smoothly to the braking point short of the full reach, settle under BRAKE,
+        // then finish any remaining gap at creep power without stalling from a dead stop
+        // inches short of the flower.
         Command approach = Timeouts.limit(Groups.sequential(
-                Groups.race(Commands.waitUntil(() -> left.getAsDouble() <= FLOWER_BRAKE_IN),
-                        openLoop(r, () -> left.getAsDouble() > 2 ? FLOWER_DRIVE_POWER : FLOWER_CREEP_POWER,
+                Groups.race(Commands.waitUntil(() -> targetLeft.getAsDouble() <= FLOWER_BRAKE_IN),
+                        stallGuard.get(),
+                        openLoop(r, () -> targetLeft.getAsDouble() > 2 ? FLOWER_DRIVE_POWER : FLOWER_CREEP_POWER,
                                 () -> 0, ax, ay, from.heading())),
                 Commands.waitMs(FLOWER_BRAKE_MS),
-                Groups.race(Commands.waitUntil(() -> left.getAsDouble() + extra <= FLOWER_STOP_TOLERANCE_IN),
-                        stalled,
+                Groups.race(Commands.waitUntil(() -> targetLeft.getAsDouble() <= FLOWER_STOP_TOLERANCE_IN),
+                        stallGuard.get(),
                         openLoop(r, () -> FLOWER_CREEP_POWER, () -> 0, ax, ay, from.heading()))),
                 timeout + FLOWER_BRAKE_MS + extra / pickup.speedInPerS * 1000);
         Command reportEnd = Commands.instant(() -> {
             double remaining = left.getAsDouble();
+            double toTarget = targetLeft.getAsDouble();
             boolean missed = remaining > FLOWER_STOP_TOLERANCE_IN;
             if (missed) onMiss.run();
             String reason = missed ? "timeout or stalled"
-                    : remaining + extra > FLOWER_STOP_TOLERANCE_IN ? "extra reach limited" : "in range";
-            report.accept(String.format("%s: %s, %.2f in left", pickup.name, reason, remaining + extra));
+                    : toTarget > FLOWER_STOP_TOLERANCE_IN ? "extra reach limited" : "in range";
+            report.accept(String.format("%s: %s, %.2f in left", pickup.name, reason, toTarget));
         });
         // The lip swings farther out as it folds. Pull straight clear before lifting or turning.
         Command retreat = Groups.race(
@@ -650,7 +655,7 @@ public final class PlannedRoutine {
                 Timeouts.command(timeout),
                 openLoop(r, () -> -FLOWER_DRIVE_POWER, () -> 0, ax, ay, from.heading()));
         return Groups.sequential(
-                Groups.parallel(r.intake.intakeServoStart(), r.intake.setRamp(() -> FLOWER_RAMP_POSITION)),
+                Groups.parallel(r.intake.setForPollen(), r.intake.setRamp(() -> FLOWER_RAMP_POSITION)),
                 Commands.waitMs(Planner.FLOWER_DEPLOY_MS),
                 Groups.deadline(Groups.sequential(
                         Groups.race(approach, Commands.waitUntil(timeToRetreat)), reportEnd,

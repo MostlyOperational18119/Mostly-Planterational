@@ -677,7 +677,10 @@ fn scripted(name: &str, t: f64, sticks: &[f64]) -> Controls {
         }
         "shoot" if (0.2..0.3).contains(&t) || (2.8..2.9).contains(&t) => c.buttons = 32,
         "intake" => {
-            if t < 0.1 || (2.85..2.95).contains(&t) {
+            if t < 0.1 {
+                c.buttons |= 4 | 8
+            }
+            if (2.85..2.95).contains(&t) {
                 c.buttons |= 4
             }
             if (0.5..2.).contains(&t) {
@@ -690,9 +693,6 @@ fn scripted(name: &str, t: f64, sticks: &[f64]) -> Controls {
             // Leave a clear ejection path for all four pieces.
             if (2.0..2.75).contains(&t) {
                 c.sticks[0] = -0.3
-            }
-            if (3.2..3.3).contains(&t) {
-                c.buttons |= 8
             }
             if (3.8..5.).contains(&t) {
                 c.buttons |= 2
