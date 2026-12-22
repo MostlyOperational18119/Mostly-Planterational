@@ -1,6 +1,18 @@
 use super::*;
 const HULL: [[f64; 2]; 4] = [[-7.7, -7.125], [7.7, -7.125], [7.7, 7.125], [-7.7, 7.125]];
-const IDLE: [f64; 11] = [0., 0., 0., 0., 0.15, 0.08, 1., 0., 0., GATE_CLOSED, 0.];
+const IDLE: [f64; 11] = [
+    0.,
+    0.,
+    0.,
+    0.,
+    INTAKE_UP,
+    RAMP_UP,
+    1.,
+    0.,
+    0.,
+    GATE_CLOSED,
+    0.,
+];
 fn field(pos: [f64; 2], a: f64, n: usize) -> Field {
     Field::new(&HULL, pos, a, false, n, 290.).unwrap()
 }
@@ -110,7 +122,7 @@ fn ramp_stops_at_flower() {
     let mut f = field([14.8, 48.6], PI, 0);
     let mut o = IDLE;
     o[3] = 0.8;
-    o[5] = 0.75;
+    o[5] = RAMP_DOWN;
     let mut hits = BTreeSet::new();
     for _ in 0..450 {
         hits.extend(f.step(&o));
@@ -126,14 +138,14 @@ fn nectar_requires_correct_color_and_height() {
     f.place(i, DVec3::new(14., 24., 1.8), DVec2::ZERO);
     let mut o = IDLE;
     o[3] = 0.8;
-    o[4] = 0.78;
+    o[4] = INTAKE_NECTAR;
     run(&mut f, 300, o);
     assert!(f.held.is_empty());
     f.blue = true;
-    o[4] = 0.87;
+    o[4] = INTAKE_POLLEN;
     run(&mut f, 250, o);
     assert!(f.held.is_empty());
-    o[4] = 0.78;
+    o[4] = INTAKE_NECTAR;
     run(&mut f, 300, o);
     assert_eq!(f.held, [i]);
     assert!(!f.store(16, false));
@@ -147,7 +159,7 @@ fn roller_must_touch_pollen() {
         f.place(16, DVec3::new(x, 24., 1.4), DVec2::ZERO);
         let mut o = IDLE;
         o[3] = 0.8;
-        o[4] = 0.87;
+        o[4] = INTAKE_POLLEN;
         run(&mut f, 100, o);
         assert!(f.held.is_empty() && (0.5..1.5).contains(&f.q(3)) && f.q(4) < 0.);
         run(&mut f, 180, o);
@@ -317,6 +329,14 @@ fn float_rolls_farther_than_brake() {
 /// intake running until the robot's centre is `stop` in from the wall and
 /// dwells. Returns the obstacles hit and the Pollen held.
 fn approach_flower(flower: usize, ramp: f64, stop: f64) -> (BTreeSet<&'static str>, usize) {
+    approach_flower_with_arm(flower, INTAKE_UP, ramp, stop)
+}
+fn approach_flower_with_arm(
+    flower: usize,
+    arm: f64,
+    ramp: f64,
+    stop: f64,
+) -> (BTreeSet<&'static str>, usize) {
     // back-flower faces +x, flower (alliance wall) faces -y.
     let (pos, heading) = [([24., 48.6], PI), ([48.6, 120.], PI / 2.)][flower];
     let along = |f: &Field| {
@@ -328,6 +348,7 @@ fn approach_flower(flower: usize, ramp: f64, stop: f64) -> (BTreeSet<&'static st
     };
     let mut f = field(pos, heading, 0);
     let mut o = IDLE;
+    o[4] = arm;
     o[5] = ramp;
     let mut hits = BTreeSet::new();
     run(&mut f, 500, o);
@@ -353,6 +374,11 @@ fn ramp_lip_clears_flower_plate_and_takes_pollen() {
         let (hits, held) = approach_flower(flower, 0.73, 15.3);
         assert!(hits.is_empty(), "{hits:?}");
         assert!(held >= 1);
+        // Lowering the intake arm blocks the flower approach instead of collecting.
+        assert_eq!(
+            approach_flower_with_arm(flower, INTAKE_POLLEN, 0.73, 15.3).1,
+            0
+        );
     }
 }
 #[test]
@@ -360,11 +386,13 @@ fn low_ramp_or_overtravel_hits_flower() {
     let name = ["back-flower", "flower"];
     for flower in [0, 1] {
         // Ramp fully lowered: the lip catches the front plate.
-        let hits = approach_flower(flower, 0.75, 15.3).0;
+        let hits = approach_flower(flower, RAMP_DOWN, 15.3).0;
         assert!(hits.contains(name[flower]), "{hits:?}");
         // Correct ramp, driven too far: the lip reaches the rear support.
         assert!(approach_flower(flower, 0.73, 13.5).0.contains(name[flower]));
         // Ramp folded, driven too far: the chassis meets the base.
-        assert!(approach_flower(flower, 0.08, 13.5).0.contains(name[flower]));
+        assert!(approach_flower(flower, RAMP_UP, 13.5)
+            .0
+            .contains(name[flower]));
     }
 }

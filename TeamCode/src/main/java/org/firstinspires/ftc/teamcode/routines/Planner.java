@@ -50,8 +50,8 @@ public final class Planner {
     public static double DRIVE_OVERHEAD_MS = 800;
     /** Extra time for the separate turn and strafe into the back-wall lane. */
     public static double LINE_ALIGN_MS = 500;
-    /** Extra creep after braking at the nominal flower approach. Calibrate with the ramp down. */
-    private static final double MAX_FLOWER_EXTRA_REACH_IN = 2.5;
+    /** Extra reach past the nominal 18.35 in flower stop so the ramp pushes under the pollen. */
+    private static final double MAX_FLOWER_EXTRA_REACH_IN = 3.5;
     public static double FLOWER_EXTRA_REACH_IN = MAX_FLOWER_EXTRA_REACH_IN;
 
     static double flowerExtraReach() {
