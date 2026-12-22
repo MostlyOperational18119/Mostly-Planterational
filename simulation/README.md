@@ -590,9 +590,11 @@ JSON and game NPZ together, then run e.g.
 
 The four planner scenarios check recorded contacts after the run so that a
 known contact cannot hide failures in pickup, shooting or parking. Any flower
-contact fails them: with the flower bases modelled, the planner's extra 2.8 in
+contact fails nominal runs: with the flower bases modelled, the planner's extra 3.5 in
 of reach at `FLOWER_RAMP_POSITION` carries the lip over the front plate and
-under the bottom pollen without touching the base or rear uprights. Audience starts also brush the alliance wall during the tape
+under the bottom pollen with ~0.3 in clearance to the rear uprights (under the
+0.995x odometry under-read test, the lip touches the far-flower rear support
+during the collect window and stops on the stall guard). Audience starts also brush the alliance wall during the tape
 sweep. That contact may span at most 0.8 s and must end within 0.2 s of the
 next decision. These limits describe the current simulation and do not
 establish safe clearance on the robot. Use `--fail-on-contact` on an individual

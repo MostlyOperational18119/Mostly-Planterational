@@ -90,7 +90,8 @@ public class PlannedRoutineFlowerTest {
             Pose p = sim.pose();
             // CAD ramp pivot, lip centre, half extents and provisional servo travel
             // from the MuJoCo model. Rotate the bottom ball into the lip's frame.
-            double angle = 2.1 - 2.335 * (sim.rampServo.position() - 0.08) / 0.67;
+            double angle = 2.1 - 2.335 * (sim.rampServo.position() - Intake.RAMP_UP)
+                    / (Intake.RAMP_DOWN - Intake.RAMP_UP);
             double c = Math.cos(angle), s = Math.sin(angle);
             double along = Math.max(p.x(), p.y());
             double lip = along + 6.02 + 5.48 * c + 3.12 * s;

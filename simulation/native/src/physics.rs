@@ -23,6 +23,8 @@ pub const GATE_OPEN: f64 = 0.90;
 pub const INTAKE_UP: f64 = 0.15;
 pub const INTAKE_NECTAR: f64 = 0.67;
 pub const INTAKE_POLLEN: f64 = 0.76;
+pub const RAMP_UP: f64 = 0.08;
+pub const RAMP_DOWN: f64 = 0.76;
 type Sim = *mut c_void;
 extern "C" {
     fn sim_new(xml: *const c_char, error: *mut c_char, cap: i32) -> Sim;
@@ -348,7 +350,7 @@ impl Field {
         if self.v(4) > -2. {
             return None;
         }
-        if self.q(3) > 1.88 && self.q(5) < -0.155 {
+        if self.q(3) > 1.88 && self.q(5) < -0.12 {
             let forward = DVec2::from_angle(self.q(2));
             let lip = self.geom(self.lip);
             for flower in FLOWERS.map(DVec2::from_array) {
@@ -487,7 +489,7 @@ impl Field {
         } else {
             0.27 * (1. - ((o[4] - INTAKE_NECTAR) / (INTAKE_POLLEN - INTAKE_NECTAR)).clamp(0., 1.))
         };
-        let ramp = 2.1 - 2.335 * ((o[5] - 0.08) / 0.67).clamp(0., 1.);
+        let ramp = 2.1 - 2.335 * ((o[5] - RAMP_UP) / (RAMP_DOWN - RAMP_UP)).clamp(0., 1.);
         for (i, x) in [arm, ramp].into_iter().enumerate() {
             self.ctrl[i] += (x - self.ctrl[i]).clamp(-6. * STEP, 6. * STEP);
             unsafe { sim_ctrl(self.model.0, i as i32, self.ctrl[i]) }

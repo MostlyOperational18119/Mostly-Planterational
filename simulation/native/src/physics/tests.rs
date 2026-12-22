@@ -1,6 +1,18 @@
 use super::*;
 const HULL: [[f64; 2]; 4] = [[-7.7, -7.125], [7.7, -7.125], [7.7, 7.125], [-7.7, 7.125]];
-const IDLE: [f64; 11] = [0., 0., 0., 0., INTAKE_UP, 0.08, 1., 0., 0., GATE_CLOSED, 0.];
+const IDLE: [f64; 11] = [
+    0.,
+    0.,
+    0.,
+    0.,
+    INTAKE_UP,
+    RAMP_UP,
+    1.,
+    0.,
+    0.,
+    GATE_CLOSED,
+    0.,
+];
 fn field(pos: [f64; 2], a: f64, n: usize) -> Field {
     Field::new(&HULL, pos, a, false, n, 290.).unwrap()
 }
@@ -110,7 +122,7 @@ fn ramp_stops_at_flower() {
     let mut f = field([14.8, 48.6], PI, 0);
     let mut o = IDLE;
     o[3] = 0.8;
-    o[5] = 0.75;
+    o[5] = RAMP_DOWN;
     let mut hits = BTreeSet::new();
     for _ in 0..450 {
         hits.extend(f.step(&o));
@@ -374,11 +386,13 @@ fn low_ramp_or_overtravel_hits_flower() {
     let name = ["back-flower", "flower"];
     for flower in [0, 1] {
         // Ramp fully lowered: the lip catches the front plate.
-        let hits = approach_flower(flower, 0.75, 15.3).0;
+        let hits = approach_flower(flower, RAMP_DOWN, 15.3).0;
         assert!(hits.contains(name[flower]), "{hits:?}");
         // Correct ramp, driven too far: the lip reaches the rear support.
         assert!(approach_flower(flower, 0.73, 13.5).0.contains(name[flower]));
         // Ramp folded, driven too far: the chassis meets the base.
-        assert!(approach_flower(flower, 0.08, 13.5).0.contains(name[flower]));
+        assert!(approach_flower(flower, RAMP_UP, 13.5)
+            .0
+            .contains(name[flower]));
     }
 }

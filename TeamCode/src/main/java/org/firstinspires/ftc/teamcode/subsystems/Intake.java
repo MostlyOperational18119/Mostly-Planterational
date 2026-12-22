@@ -57,7 +57,7 @@ public class Intake implements Subsystem {
     /** {@code "ramp"} servo: raised, where it starts. */
     public static double RAMP_UP = 0.08;
     /** {@code "ramp"} servo: lowered, for flowers. Smaller is higher (0.8 sat too low). */
-    public static double RAMP_DOWN = 0.75;
+    public static double RAMP_DOWN = 0.76;
     /**
      * {@code "intakeServo"}: raised, for flowers ({@link #setFlower()}) and travel ({@link #setWall()}).
      */

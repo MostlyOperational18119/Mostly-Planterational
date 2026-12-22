@@ -52,7 +52,7 @@ public final class Planner {
     public static double LINE_ALIGN_MS = 500;
     /** Extra reach past the nominal 18.35 in flower stop so the ramp pushes under the pollen. */
     private static final double MAX_FLOWER_EXTRA_REACH_IN = 3.5;
-    public static double FLOWER_EXTRA_REACH_IN = 2.8;
+    public static double FLOWER_EXTRA_REACH_IN = MAX_FLOWER_EXTRA_REACH_IN;
 
     static double flowerExtraReach() {
         return Math.max(0, Math.min(MAX_FLOWER_EXTRA_REACH_IN, FLOWER_EXTRA_REACH_IN));

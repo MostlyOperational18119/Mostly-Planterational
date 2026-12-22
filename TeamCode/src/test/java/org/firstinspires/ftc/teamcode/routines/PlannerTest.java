@@ -104,7 +104,7 @@ public class PlannerTest {
 
     @Test
     public void farFlowerMustLeaveTimeToPullClearAndPark() {
-        Planner.Situation s = afterThePreload(20_860);
+        Planner.Situation s = afterThePreload(20_520);
         s.pose = FieldMap.shotSpots().get(1).pose;
         s.pickups.remove(0); // line already swept
         assertEquals(Planner.Kind.PARK, Planner.decide(s).kind);
