@@ -10,6 +10,7 @@ import com.pedropathing.ivy.behaviors.EndCondition;
 import com.pedropathing.ivy.behaviors.InterruptedBehavior;
 import com.pedropathing.ivy.commands.Commands;
 import com.pedropathing.math.Pose;
+import com.pedropathing.math.Velocity;
 import com.pedropathing.paths.Path;
 import com.pedropathing.utils.Angle;
 
@@ -103,6 +104,11 @@ public class Drive implements Subsystem {
     /** Refreshed by {@code follower.update()} in phase 3 of this same iteration. */
     public Pose pose() {
         return follower.pose();
+    }
+
+    /** Current field-frame velocity from Pinpoint, refreshed by {@code follower.update()}. */
+    public Velocity velocity() {
+        return follower.velocity();
     }
 
     /** Parametric progress along the current path segment, 0–1. See {@link #waitForT(double)}. */

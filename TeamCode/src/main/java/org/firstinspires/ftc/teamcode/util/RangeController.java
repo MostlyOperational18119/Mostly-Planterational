@@ -32,6 +32,9 @@ public final class RangeController {
     /** Forward power per inch of range error. */
     public static double KP = 0.03;
 
+    /** Minimum forward power outside the deadband so the robot breaks carpet static friction. */
+    public static double KS = 0.08;
+
     /** Cap, low because the vision distance is ~30–50 ms old. */
     public static double MAX_DRIVE = 0.4;
 
@@ -49,7 +52,8 @@ public final class RangeController {
         if (Double.isNaN(distanceIn)) return Double.NaN;
         double error = distanceIn - SHOT_DISTANCE_IN;
         if (Math.abs(error) < TOLERANCE_IN / 2) return 0;
-        double f = Math.max(-MAX_DRIVE, Math.min(MAX_DRIVE, KP * error));
+        double f = KP * error + Math.signum(error) * KS;
+        f = Math.max(-MAX_DRIVE, Math.min(MAX_DRIVE, f));
         return Double.isNaN(aimError) ? f : f * Math.max(0, Math.cos(aimError));
     }
 

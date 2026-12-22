@@ -10,23 +10,35 @@ import org.junit.Test;
 
 public class RangeControllerTest {
 
+    private double savedShotDistance, savedTolerance, savedKp, savedKs, savedMaxDrive;
+
     @Before
     public void setUp() {
+        savedShotDistance = RangeController.SHOT_DISTANCE_IN;
+        savedTolerance = RangeController.TOLERANCE_IN;
+        savedKp = RangeController.KP;
+        savedKs = RangeController.KS;
+        savedMaxDrive = RangeController.MAX_DRIVE;
         RangeController.SHOT_DISTANCE_IN = 50;
         RangeController.TOLERANCE_IN = 4;
         RangeController.KP = 0.03;
+        RangeController.KS = 0.08;
         RangeController.MAX_DRIVE = 0.4;
     }
 
     @After
     public void restore() {
-        setUp();
+        RangeController.SHOT_DISTANCE_IN = savedShotDistance;
+        RangeController.TOLERANCE_IN = savedTolerance;
+        RangeController.KP = savedKp;
+        RangeController.KS = savedKs;
+        RangeController.MAX_DRIVE = savedMaxDrive;
     }
 
     @Test
     public void tooFarDrivesForwardTooCloseBacksOff() {
-        assertEquals(0.03 * 5, RangeController.forward(55, 0), 1e-9);
-        assertEquals(-0.03 * 5, RangeController.forward(45, 0), 1e-9);
+        assertEquals(0.03 * 5 + 0.08, RangeController.forward(55, 0), 1e-9);
+        assertEquals(-(0.03 * 5 + 0.08), RangeController.forward(45, 0), 1e-9);
     }
 
     @Test
@@ -43,9 +55,10 @@ public class RangeControllerTest {
 
     @Test
     public void fadesWithTheAimErrorAndNeverDrivesWhenFacingAway() {
-        assertEquals(0.15 * Math.cos(0.5), RangeController.forward(55, 0.5), 1e-9);
+        double expected = 0.03 * 5 + 0.08;
+        assertEquals(expected * Math.cos(0.5), RangeController.forward(55, 0.5), 1e-9);
         assertEquals(0, RangeController.forward(55, Math.toRadians(120)), 0.0);
-        assertEquals("no aim error: treated as aimed", 0.15,
+        assertEquals("no aim error: treated as aimed", expected,
                 RangeController.forward(55, Double.NaN), 1e-9);
     }
 

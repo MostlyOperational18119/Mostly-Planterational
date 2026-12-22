@@ -110,8 +110,8 @@ public class Outtake implements Subsystem {
      */
     public static double KV = 1.0 / 4350;
 
-    /** Proportional, power per rpm of error. Untuned starting point. */
-    public static double KP = 0.0005;
+    /** Proportional, power per rpm of error. Keeps full power closer to target without jitter. */
+    public static double KP = 0.00075;
 
     /**
      * Integral, power per rpm-second of error: removes the steady error that feedforward plus P
@@ -150,6 +150,7 @@ public class Outtake implements Subsystem {
     // --- setpoints, mutated by commands in phase 4 ---
     private boolean spinning;
     private long spinStartNanos;
+    private long readySinceNanos = -1;
     private double targetRpm;           // while spinning; 0 or NaN = open loop
     private double openLoopPower;
     /** Whether {@link #run} or {@link #off()} holds {@link #openLoopPower}; otherwise it idles. */
@@ -193,6 +194,11 @@ public class Outtake implements Subsystem {
     public void read() {
         rpm = motor.getVelocity() / TICKS_PER_REV * 60;     // ticks/s, bulk-cached
         position = motor.getCurrentPosition();              // bulk-cached too
+        if (readyToFeed()) {
+            if (readySinceNanos < 0) readySinceNanos = System.nanoTime();
+        } else {
+            readySinceNanos = -1;
+        }
     }
 
     @Override
@@ -255,6 +261,7 @@ public class Outtake implements Subsystem {
     @Override
     public void stop() {
         spinning = false;
+        readySinceNanos = -1;
         targetRpm = 0;
         held = true;            // holds the zero below, not the idle
         openLoopPower = 0;
@@ -315,6 +322,17 @@ public class Outtake implements Subsystem {
         return spinning && System.nanoTime() - spinStartNanos >= SPIN_UP_MS * 1e6;
     }
 
+    /**
+     * Whether {@link #readyToFeed()} has stayed true without a break for at least
+     * {@code settleMs} ms. Updated every cycle in {@link #read()}, so flywheel settling
+     * overlaps with aiming and ranging instead of starting only after they finish.
+     */
+    public boolean settledFor(double settleMs) {
+        if (!readyToFeed()) return false;
+        if (settleMs <= 0) return true;
+        return readySinceNanos >= 0 && System.nanoTime() - readySinceNanos >= settleMs * 1e6;
+    }
+
     // --- commands ---
 
     /** Holds the flywheel at {@link #TARGET_RPM} until the command ends; coasts down after. */
@@ -341,6 +359,7 @@ public class Outtake implements Subsystem {
                 .setStart(() -> {
                     spinning = true;
                     spinStartNanos = System.nanoTime();
+                    readySinceNanos = -1;
                     targetRpm = rpm.getAsDouble();
                     resetIntegral();
                 })
@@ -348,6 +367,7 @@ public class Outtake implements Subsystem {
                 .setDone(() -> false)
                 .setEnd(endCondition -> {
                     spinning = false;
+                    readySinceNanos = -1;
                     targetRpm = 0;
                 })
                 .requiring(this);
@@ -379,6 +399,7 @@ public class Outtake implements Subsystem {
     public CommandBuilder off() {
         return Commands.instant(() -> {
             spinning = false;
+            readySinceNanos = -1;
             held = false;
             openLoopPower = 0;
         }).requiring(this);

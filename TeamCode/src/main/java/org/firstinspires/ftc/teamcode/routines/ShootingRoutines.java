@@ -5,6 +5,7 @@ import com.pedropathing.ivy.Command;
 import com.pedropathing.ivy.CommandBuilder;
 import com.pedropathing.ivy.commands.Commands;
 import com.pedropathing.ivy.groups.Groups;
+import com.pedropathing.math.Velocity;
 
 import org.firstinspires.ftc.teamcode.Robot;
 import org.firstinspires.ftc.teamcode.field.Alliance;
@@ -128,10 +129,24 @@ public final class ShootingRoutines {
     /**
      * How long the flywheel must <em>stay</em> at speed before the transfer goes to feed speed
      * and the gate opens. The flywheel can pass through its at-speed band for an instant while
-     * still speeding up; this waits for it to settle there. Any drop out of speed restarts it.
-     * Raise it if shots still leave slow.
+     * still speeding up; this waits for it to settle there. Tracked continuously by
+     * {@link org.firstinspires.ftc.teamcode.subsystems.Outtake#settledFor(double)} so settling
+     * overlaps with aiming and ranging. Raise it if shots still leave slow.
      */
-    public static double GATE_SETTLE_MS = 500;
+    public static double GATE_SETTLE_MS = 300;
+
+    /**
+     * How long TeleOp hold-Y must stay aimed, in range and steady before latching the feed.
+     * Prevents firing mid-swing or on a single noisy vision frame without re-adding a blind
+     * half-second pause after aiming finishes.
+     */
+    public static double TELEOP_SETTLE_MS = 100;
+
+    /** Maximum chassis linear speed (in/s) allowed when latching a TeleOp hold-Y shot. */
+    public static double SHOOT_MAX_SPEED_IPS = 4.0;
+
+    /** Maximum chassis turn rate (deg/s) allowed when latching a TeleOp hold-Y shot. */
+    public static double SHOOT_MAX_OMEGA_DPS = 12.0;
 
     private ShootingRoutines() {}
 
@@ -172,22 +187,13 @@ public final class ShootingRoutines {
     }
 
     /**
-     * Finishes once the flywheel has been ready to feed, unbroken, for {@link #GATE_SETTLE_MS};
-     * any reading out of speed restarts the count, and so does each new start of the command.
+     * Finishes once the flywheel has been ready to feed, unbroken, for {@link #GATE_SETTLE_MS}.
+     * Because {@link org.firstinspires.ftc.teamcode.subsystems.Outtake#settledFor(double)} tracks
+     * continuous readiness from the moment the flywheel enters speed, a flywheel that already
+     * settled while the robot was aiming and ranging feeds immediately.
      */
     private static Command flywheelSettled(Robot r) {
-        long[] since = {-1};
-        return Command.build()
-                .setStart(() -> since[0] = -1)
-                .setDone(() -> {
-                    if (!r.outtake.readyToFeed()) {
-                        since[0] = -1;
-                        return false;
-                    }
-                    long now = System.nanoTime();
-                    if (since[0] < 0) since[0] = now;
-                    return now - since[0] >= GATE_SETTLE_MS * 1e6;
-                });
+        return Commands.waitUntil(() -> r.outtake.settledFor(GATE_SETTLE_MS));
     }
 
     /** Within {@link #SHOOT_AIM_TOLERANCE_DEG} of the target; false for NaN (no target). */
@@ -263,10 +269,32 @@ public final class ShootingRoutines {
                     return Double.isNaN(f) ? forward.getAsDouble() : f;
                 }, strafe, turn, aimError),
                 // Sequential, so feeding latches on: once started it is not re-gated.
+                // Hold aim, range and a steady chassis for TELEOP_SETTLE_MS (while the flywheel
+                // settles in parallel via Outtake.settledFor) so shots never leave mid-swing.
                 Groups.sequential(
-                        Commands.waitUntil(() -> readyToShoot(r, alliance)),
+                        teleopShotSettled(r, alliance),
                         feed(r))
         );
+    }
+
+    /**
+     * Finishes once {@link #readyToShoot} and {@link #chassisSteady} have held unbroken for
+     * {@link #TELEOP_SETTLE_MS} and the flywheel has settled for {@link #GATE_SETTLE_MS}.
+     */
+    private static Command teleopShotSettled(Robot r, Alliance alliance) {
+        long[] since = {-1};
+        return Command.build()
+                .setStart(() -> since[0] = -1)
+                .setDone(() -> {
+                    if (!readyToShoot(r, alliance) || !chassisSteady(r)) {
+                        since[0] = -1;
+                        return false;
+                    }
+                    long now = System.nanoTime();
+                    if (since[0] < 0) since[0] = now;
+                    return now - since[0] >= TELEOP_SETTLE_MS * 1e6
+                            && r.outtake.settledFor(GATE_SETTLE_MS);
+                });
     }
 
     /** {@link #shootIfUp(Robot, Alliance, Cell, Consumer)}, not reporting the decision. */
@@ -458,5 +486,17 @@ public final class ShootingRoutines {
         return aimedToShoot(r.aimError(alliance))
                 && RangeController.inRange(r.vision.targetDistance(alliance))
                 && r.outtake.readyToFeed();
+    }
+
+    /**
+     * Whether the chassis has slowed enough for an accurate shot. Missing/NaN velocity
+     * (e.g. localizer offline) counts as steady so TeleOp can still fall back to vision alone.
+     */
+    public static boolean chassisSteady(Robot r) {
+        Velocity v = r.drive.velocity();
+        double speed = v.linSpeed();
+        double omega = Math.abs(v.omega);
+        return (Double.isNaN(speed) || speed <= SHOOT_MAX_SPEED_IPS)
+                && (Double.isNaN(omega) || omega <= Math.toRadians(SHOOT_MAX_OMEGA_DPS));
     }
 }

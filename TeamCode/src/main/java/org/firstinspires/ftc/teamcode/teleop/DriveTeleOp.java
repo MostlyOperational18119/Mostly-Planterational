@@ -249,6 +249,9 @@ public class DriveTeleOp extends LinearOpMode {
         if (!robot.outtake.readyToFeed()) {
             waiting.append(robot.outtake.running() ? " flywheel (spinning up)" : " flywheel (off)");
         }
+        if (!ShootingRoutines.chassisSteady(robot)) {
+            waiting.append(" moving");
+        }
         return waiting.toString();
     }
 

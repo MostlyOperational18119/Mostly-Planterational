@@ -341,4 +341,29 @@ public class OuttakeTest {
         cycle();
         assertTrue(outtake.readyToFeed());
     }
+
+    @Test
+    public void settledForTracksUnbrokenReadinessAndResetsOnDip() throws InterruptedException {
+        Outtake.TARGET_RPM = 2450;
+        outtake.spin().schedule();
+        measure(2450);
+        cycle();                        // spin starts in execute(), before read() saw it
+        assertFalse(outtake.settledFor(80));
+        cycle();                        // read() starts the settle clock
+        assertFalse(outtake.settledFor(80));
+        Thread.sleep(95);
+        cycle();
+        assertTrue(outtake.settledFor(80));
+
+        measure(2200);                  // dip out of tolerance resets the clock
+        cycle();
+        assertFalse(outtake.settledFor(80));
+
+        measure(2450);
+        cycle();
+        assertFalse("must settle again after a dip", outtake.settledFor(80));
+        Thread.sleep(95);
+        cycle();
+        assertTrue(outtake.settledFor(80));
+    }
 }
