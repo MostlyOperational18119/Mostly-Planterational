@@ -110,8 +110,8 @@ public class Outtake implements Subsystem {
      */
     public static double KV = 1.0 / 4350;
 
-    /** Proportional, power per rpm of error. Keeps full power closer to target for faster spin-up. */
-    public static double KP = 0.001;
+    /** Proportional, power per rpm of error. Keeps full power closer to target without jitter. */
+    public static double KP = 0.00075;
 
     /**
      * Integral, power per rpm-second of error: removes the steady error that feedforward plus P

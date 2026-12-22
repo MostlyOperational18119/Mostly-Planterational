@@ -48,7 +48,10 @@ public class ShootingRoutinesTest {
         ShootingRoutines.PRELOAD_FEED_MS = 5000;
         ShootingRoutines.RANGE_TIMEOUT_MS = 4000;
         ShootingRoutines.AUTO_INTAKE_POWER = 0.8;
-        ShootingRoutines.GATE_SETTLE_MS = 200;
+        ShootingRoutines.GATE_SETTLE_MS = 300;
+        ShootingRoutines.TELEOP_SETTLE_MS = 100;
+        ShootingRoutines.SHOOT_MAX_SPEED_IPS = 4.0;
+        ShootingRoutines.SHOOT_MAX_OMEGA_DPS = 12.0;
         tuning.restore();
     }
 
@@ -523,9 +526,10 @@ public class ShootingRoutinesTest {
     }
 
     @Test
-    public void teleopShootFeedsImmediatelyWhenFlywheelSettledWhileAiming() {
+    public void teleopShootFeedsPromptlyAfterChassisSettlesWhenFlywheelAlreadySettled() {
         Outtake.TARGET_RPM = 2450;
-        ShootingRoutines.GATE_SETTLE_MS = 400;
+        ShootingRoutines.GATE_SETTLE_MS = 450;
+        ShootingRoutines.TELEOP_SETTLE_MS = 100;
         sim.camera.online = true;
         // Start well off-angle so aiming takes longer than GATE_SETTLE_MS while the flywheel
         // is already spun up and settled.
@@ -537,20 +541,56 @@ public class ShootingRoutinesTest {
         sim.cycle();
         shoot.schedule();
 
-        long aimedAt = 0, deadline = System.nanoTime() + 5_000_000_000L;
+        long steadyAt = 0, deadline = System.nanoTime() + 5_000_000_000L;
         while (!sim.robot.transfer.running() && System.nanoTime() < deadline) {
             see(tx, ty);
             sim.cycle();
-            if (aimedAt == 0 && ShootingRoutines.readyToShoot(sim.robot, Alliance.RED)
+            if (ShootingRoutines.readyToShoot(sim.robot, Alliance.RED)
+                    && ShootingRoutines.chassisSteady(sim.robot)
                     && sim.robot.outtake.settledFor(ShootingRoutines.GATE_SETTLE_MS)) {
-                aimedAt = System.nanoTime();
+                if (steadyAt == 0) steadyAt = System.nanoTime();
+            } else {
+                steadyAt = 0;
             }
         }
         assertTrue("never fed", sim.robot.transfer.running());
-        assertTrue("never finished aiming", aimedAt != 0);
-        double lagMs = (System.nanoTime() - aimedAt) / 1e6;
-        assertTrue("waited " + lagMs + " ms after aiming despite already-settled flywheel",
-                lagMs < 100);
+        assertTrue("never settled on target", steadyAt != 0);
+        double lagMs = (System.nanoTime() - steadyAt) / 1e6;
+        assertTrue("fed before TELEOP_SETTLE_MS: " + lagMs + " ms",
+                lagMs >= ShootingRoutines.TELEOP_SETTLE_MS - 15);
+        assertTrue("waited " + lagMs + " ms instead of overlapping GATE_SETTLE_MS",
+                lagMs < ShootingRoutines.GATE_SETTLE_MS / 2);
+        shoot.cancel();
+    }
+
+    @Test
+    public void teleopShootWaitsUntilChassisStopsMovingBeforeFeeding() {
+        Outtake.SPIN_UP_MS = 0;
+        ShootingRoutines.GATE_SETTLE_MS = 0;
+        ShootingRoutines.TELEOP_SETTLE_MS = 60;
+        sim.camera.online = true;
+        double d = RangeController.SHOT_DISTANCE_IN;
+        Command shoot = ShootingRoutines.teleopShoot(sim.robot, Alliance.RED,
+                () -> 0, () -> 0, () -> 0);
+        // Aimed and in range, but still turning rapidly: must not latch the feed yet.
+        sim.localizer.observe(Pose.zero(), 0, 0, Math.toRadians(45));
+        see(d, 0);
+        sim.cycle();
+        shoot.schedule();
+        for (int i = 0; i < 30; i++) {
+            sim.localizer.observe(Pose.zero(), 0, 0, Math.toRadians(45));
+            see(d, 0);
+            sim.cycle();
+            assertFalse("fed while still turning at 45 deg/s", sim.robot.transfer.running());
+        }
+        // Once the chassis slows down and holds TELEOP_SETTLE_MS, it feeds.
+        long deadline = System.nanoTime() + 1_000_000_000L;
+        while (!sim.robot.transfer.running() && System.nanoTime() < deadline) {
+            sim.localizer.observe(Pose.zero(), 0, 0, 0);
+            see(d, 0);
+            sim.cycle();
+        }
+        assertTrue("never fed after chassis settled", sim.robot.transfer.running());
         shoot.cancel();
     }
 }
