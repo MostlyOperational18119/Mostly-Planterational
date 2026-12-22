@@ -63,9 +63,9 @@ public class Intake implements Subsystem {
      */
     public static double INTAKE_UP = 0.15;
     /** {@code "intakeServo"}: set for nectar. */
-    public static double INTAKE_NECTAR = 0.67;
+    public static double INTAKE_NECTAR = 0.56;
     /** {@code "intakeServo"}: set for pollen. */
-    public static double INTAKE_POLLEN = 0.76;
+    public static double INTAKE_POLLEN = 0.64;
 
     // Panels-editable; a command reads them when it starts, so an edit applies on the next press.
     public static double COLLECT_POWER = 0.8;
