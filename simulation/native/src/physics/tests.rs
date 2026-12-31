@@ -366,17 +366,18 @@ fn approach_flower_with_arm(
     }
     (hits, f.held.len())
 }
+const FLOWER_RAMP: f64 = 0.02;
 #[test]
 fn ramp_lip_clears_flower_plate_and_takes_pollen() {
     // PlannedRoutine.FLOWER_RAMP_POSITION, ending inside the window the Java
     // test checks: chassis short of the base, lip short of the rear support.
     for flower in [0, 1] {
-        let (hits, held) = approach_flower(flower, 0.73, 15.3);
+        let (hits, held) = approach_flower(flower, FLOWER_RAMP, 15.3);
         assert!(hits.is_empty(), "{hits:?}");
         assert!(held >= 1);
         // Lowering the intake arm blocks the flower approach instead of collecting.
         assert_eq!(
-            approach_flower_with_arm(flower, INTAKE_POLLEN, 0.73, 15.3).1,
+            approach_flower_with_arm(flower, INTAKE_POLLEN, FLOWER_RAMP, 15.3).1,
             0
         );
     }
@@ -389,7 +390,9 @@ fn low_ramp_or_overtravel_hits_flower() {
         let hits = approach_flower(flower, RAMP_DOWN, 15.3).0;
         assert!(hits.contains(name[flower]), "{hits:?}");
         // Correct ramp, driven too far: the lip reaches the rear support.
-        assert!(approach_flower(flower, 0.73, 13.5).0.contains(name[flower]));
+        assert!(approach_flower(flower, FLOWER_RAMP, 13.5)
+            .0
+            .contains(name[flower]));
         // Ramp folded, driven too far: the chassis meets the base.
         assert!(approach_flower(flower, RAMP_UP, 13.5)
             .0

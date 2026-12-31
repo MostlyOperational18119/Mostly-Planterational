@@ -103,7 +103,7 @@ public final class PlannedRoutine {
     public static double LINE_STOP_TOLERANCE_IN = 0.65;
 
     /** Planner only. Lift the lip just above the low flower plate to reach the bottom ball. */
-    public static double FLOWER_RAMP_POSITION = 0.73;
+    public static double FLOWER_RAMP_POSITION = 0.02;
 
     /** Direct power for starting and backing away, easing off near the flower base. */
     public static double FLOWER_DRIVE_POWER = 0.22;

@@ -11,6 +11,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.Servo;
 
+import org.firstinspires.ftc.teamcode.util.PickupDetector;
 import org.firstinspires.ftc.teamcode.util.Subsystem;
 import org.firstinspires.ftc.teamcode.util.WriteGate;
 
@@ -22,6 +23,9 @@ import java.util.function.DoubleSupplier;
  *
  * <p>The state is a power setpoint and a position setpoint per servo. Commands set them;
  * {@link #write()} flushes them, gated, in phase 5. Nothing else touches the hardware.
+ *
+ * <p>The motor stays open loop, but its encoder is read for {@link PickupDetector}, which counts
+ * balls from the dips they make in its speed ({@link #pickups()}). Nothing acts on the count yet.
  *
  * <p>{@link #collect()} and {@link #eject()} run <em>for as long as they are scheduled</em> and
  * zero the motor when they end, however they end. That makes the intake's duration a property
@@ -55,9 +59,9 @@ public class Intake implements Subsystem {
 
     // Servo positions, Panels-editable.
     /** {@code "ramp"} servo: raised, where it starts. */
-    public static double RAMP_UP = 0.08;
-    /** {@code "ramp"} servo: lowered, for flowers. Smaller is higher (0.8 sat too low). */
-    public static double RAMP_DOWN = 0.76;
+    public static double RAMP_UP = 0.41;
+    /** {@code "ramp"} servo: lowered, for flowers. Larger is higher. */
+    public static double RAMP_DOWN = 0.0;
     /**
      * {@code "intakeServo"}: raised, for flowers ({@link #setFlower()}) and travel ({@link #setWall()}).
      */
@@ -85,6 +89,10 @@ public class Intake implements Subsystem {
      */
     private final Object intakeServoRequirement = new Object();
     private final Object rampRequirement = new Object();
+
+    // --- state, refreshed in read() ---
+    private double velocity;
+    private final PickupDetector pickups = new PickupDetector();
 
     // --- setpoints, mutated by commands in phase 4 ---
     private double power;
@@ -120,7 +128,9 @@ public class Intake implements Subsystem {
 
     @Override
     public void read() {
-        // Open loop, no sensors yet. A game-element sensor would be sampled here.
+        velocity = motor.getVelocity();     // ticks/s, bulk-cached
+        // power is still what write() last sent: commands change it after this.
+        pickups.update(System.nanoTime(), power, velocity);
     }
 
     @Override
@@ -134,6 +144,9 @@ public class Intake implements Subsystem {
     public void telemetry(TelemetryManager t) {
         t.addLine(String.format("intake: power %.2f  servo %.3f  ramp %.3f",
                 power, intakeServoPosition, rampPosition));
+        t.addLine(String.format("intake encoder: %.0f ticks/s  dip %.0f%%  pickups %d%s",
+                velocity, pickups.dip() * 100, pickups.pickups(),
+                pickups.noSignal() ? "  NO SIGNAL (encoder cable? stalled?)" : ""));
     }
 
     @Override
@@ -151,6 +164,24 @@ public class Intake implements Subsystem {
 
     public boolean running() {
         return power != 0;
+    }
+
+    /** Motor encoder speed, ticks/s. */
+    public double velocity() {
+        return velocity;
+    }
+
+    /** The speed dips are measured from, ticks/s; NaN when there is none. */
+    public double baseline() {
+        return pickups.baseline();
+    }
+
+    /**
+     * Balls counted through the intake since init; compare two readings to count over a time.
+     * Feeding a shot runs the intake too, so balls leaving the robot can count as well.
+     */
+    public int pickups() {
+        return pickups.pickups();
     }
 
     public double intakeServoPosition() {

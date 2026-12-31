@@ -51,6 +51,9 @@ public class Transfer implements Subsystem {
     private final DcMotorEx motor;
     private final WriteGate powerGate = new WriteGate(WriteGate.MOTOR_POWER);
 
+    // --- state, refreshed in read() ---
+    private double velocity;
+
     // --- setpoint, mutated by commands in phase 4 ---
     /** Whether a command is driving the motor; otherwise it idles at {@link #IDLE_POWER}. */
     private boolean commanded;
@@ -71,7 +74,9 @@ public class Transfer implements Subsystem {
 
     @Override
     public void read() {
-        // Open loop, no sensors yet. A pollen-present sensor would be sampled here.
+        // Open loop; recorded by "Intake Test" to see whether a waiting pollen shows as a slower
+        // idle. Nothing acts on it yet.
+        velocity = motor.getVelocity();     // ticks/s, bulk-cached
     }
 
     @Override
@@ -82,8 +87,8 @@ public class Transfer implements Subsystem {
 
     @Override
     public void telemetry(TelemetryManager t) {
-        t.addLine(String.format("transfer: power %.2f%s", power(),
-                commanded ? "" : " (idle)"));
+        t.addLine(String.format("transfer: power %.2f%s  %.0f ticks/s", power(),
+                commanded ? "" : " (idle)", velocity));
     }
 
     @Override
@@ -95,6 +100,11 @@ public class Transfer implements Subsystem {
     }
 
     // --- queries: safe in phase 4 ---
+
+    /** Motor encoder speed, ticks/s; 0 with no encoder cable. */
+    public double velocity() {
+        return velocity;
+    }
 
     /** The power the motor is set to: the command's, or {@link #IDLE_POWER} with none. */
     public double power() {

@@ -23,7 +23,8 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 ├── subsystems/       Drive.java — Pedro Follower wrapped as a requirable subsystem; manual
 │                     drive from three axes or one DrivePowers supplier (teleopDrive, suspends),
 │                     robotCentric (ends when interrupted, for routines)
-│                     Intake.java — one open-loop motor ("intake"), collect/eject/off
+│                     Intake.java — one open-loop motor ("intake"), collect/eject/off; its encoder
+│                     feeds PickupDetector (pickups() — shown, nothing acts on it yet)
 │                     Transfer.java — open-loop motor ("transfer") lifting pollen into the
 │                     flywheel, feed/reverse/off
 │                     Outtake.java — flywheel ("outtake"), velocity control in write();
@@ -75,6 +76,8 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     PoseHistory.java — wall-clock-keyed poses: heading for latency correction,
 │                     whole pose for placing mirror frames
 │                     AimController.java — chassis aim law (P + kS, capped), Panels-tunable
+│                     PickupDetector.java — counts balls from dips in the intake motor's speed;
+│                     thresholds are guesses until measured with "Intake Test"'s CSV log
 │                     ShotMap.java — launch speed by distance, interpolated measured table
 │                     RangeController.java — drives to the shooting distance on vision range
 │                     ChaseController.java — steers the intake (front, INTAKE_DIRECTION 0) onto
@@ -135,7 +138,7 @@ TeamCode/src/test/java/org/firstinspires/ftc/teamcode/
 │                     SimLocalizer, SimForesight, FakeMotor, FakeVisionSource; with a
 │                     MirrorWorld, a FakeMirrorSource camera and balls picked up when driven over
 ├── util/             tier 1: WriteGate, LoopTimer, Timeouts, Aim, AimController,
-│                     PoseHistory, ShotMap, RangeController, ChaseController, ChaseTarget
+│                     PoseHistory, ShotMap, PickupDetector, RangeController, ChaseController, ChaseTarget
 ├── vision/           tier 1: FieldFrame, ClusterFit, MirrorFrame (against the script's golden output),
 │                     MirrorCalibration, RobotTracker, BallMap (on MirrorWorld: rays cast against
 │                     simulated robots, walls and structures, balls in front of them, encoded as

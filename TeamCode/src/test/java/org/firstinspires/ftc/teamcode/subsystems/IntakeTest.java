@@ -11,6 +11,7 @@ import com.pedropathing.ivy.groups.Groups;
 
 import org.firstinspires.ftc.teamcode.sim.FakeMotor;
 import org.firstinspires.ftc.teamcode.sim.FakeServo;
+import org.firstinspires.ftc.teamcode.util.PickupDetector;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -213,6 +214,25 @@ public class IntakeTest {
         intake.collect().schedule();
         for (int i = 0; i < 50; i++) cycle();
         assertEquals(1, motor.writes().size());
+    }
+
+    @Test
+    public void aSpeedDipWhileCollectingIsCountedAsAPickup() throws InterruptedException {
+        double original = PickupDetector.SPIN_UP_MS;
+        try {
+            PickupDetector.SPIN_UP_MS = 0;
+            intake.collect().schedule();
+            motor.setVelocity(2000);
+            for (int i = 0; i < 5; i++) cycle();
+            motor.setVelocity(1200);
+            cycle();
+            Thread.sleep((long) PickupDetector.MIN_DIP_MS + 5);
+            motor.setVelocity(2000);
+            cycle();
+            assertEquals(1, intake.pickups());
+        } finally {
+            PickupDetector.SPIN_UP_MS = original;
+        }
     }
 
     @Test
