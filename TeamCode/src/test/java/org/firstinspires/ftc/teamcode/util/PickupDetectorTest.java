@@ -8,17 +8,21 @@ import org.junit.Test;
 
 public class PickupDetectorTest {
 
-    private static final double FREE = 2000;
+    private static final double FREE = PickupDetector.FREE_SPEED_12V;
 
     private final PickupDetector detector = new PickupDetector();
     private long now = 1_000_000_000L;
 
-    /** Runs for {@code ms} in 5 ms cycles at a constant power and speed. */
-    private void run(double ms, double power, double velocity) {
+    /** Runs for {@code ms} in 5 ms cycles at constant power, velocity, voltage and feeding state. */
+    private void run(double ms, double power, double velocity, double volts, boolean feeding) {
         for (double t = 0; t < ms; t += 5) {
             now += 5_000_000L;
-            detector.update(now, power, velocity);
+            detector.update(now, power, velocity, volts, feeding);
         }
+    }
+
+    private void run(double ms, double power, double velocity) {
+        run(ms, power, velocity, 12.0, false);
     }
 
     private void spinUp() {
@@ -30,6 +34,8 @@ public class PickupDetectorTest {
     public void spinningUpIsNotAPickup() {
         spinUp();
         assertEquals(0, detector.pickups());
+        assertEquals(0, detector.estimatedHeld());
+        assertEquals(PickupDetector.Load.EMPTY, detector.load());
         assertEquals(FREE, detector.baseline(), 1);
     }
 
@@ -37,75 +43,170 @@ public class PickupDetectorTest {
     public void eachDipCountsOnceWhenItEnds() {
         spinUp();
         for (int i = 1; i <= 4; i++) {
-            run(100, 0.8, FREE * 0.7);
+            run(120, 0.8, FREE * 0.85);
             assertEquals(i - 1, detector.pickups());
-            run(150, 0.8, FREE);
+            run(PickupDetector.COOLDOWN_MS + 50, 0.8, FREE);
             assertEquals(i, detector.pickups());
         }
+        assertEquals(4, detector.estimatedHeld());
     }
 
     @Test
     public void aReversedEncoderCountsTheSame() {
         run(PickupDetector.SPIN_UP_MS + 50, 0.8, -FREE);
-        run(100, 0.8, -FREE * 0.7);
-        run(100, 0.8, -FREE);
+        run(120, 0.8, -FREE * 0.85);
+        run(150, 0.8, -FREE);
         assertEquals(1, detector.pickups());
     }
 
     @Test
     public void hoveringBetweenTheThresholdsCountsOnce() {
         spinUp();
-        for (int i = 0; i < 5; i++) {
-            run(20, 0.8, FREE * (1 - PickupDetector.DIP_FRACTION * 1.2));
+        for (int i = 0; i < 6; i++) {
+            run(20, 0.8, FREE * (1 - PickupDetector.DIP_FRACTION * 1.3));
             run(20, 0.8, FREE * (1 - PickupDetector.DIP_FRACTION * 0.7));
         }
-        run(100, 0.8, FREE);
+        run(150, 0.8, FREE);
         assertEquals(1, detector.pickups());
     }
 
     @Test
-    public void aOneCycleGlitchIsNotAPickup() {
+    public void aShortGlitchIsNotAPickup() {
         spinUp();
-        run(5, 0.8, 0);
-        run(100, 0.8, FREE);
+        run(20, 0.8, FREE * 0.5);
+        run(150, 0.8, FREE);
         assertEquals(0, detector.pickups());
     }
 
     @Test
-    public void slowBatterySagMovesTheBaselineNotTheCount() {
+    public void cooldownPreventsMultiStageDoubleCount() {
         spinUp();
-        for (double speed = FREE; speed > FREE * 0.7; speed -= 1) run(5, 0.8, speed);
-        assertEquals(0, detector.pickups());
+        run(100, 0.8, FREE * 0.85);
+        run(50, 0.8, FREE);             // counts #1
+        run(100, 0.8, FREE * 0.85);
+        run(50, 0.8, FREE);             // within COOLDOWN_MS of #1: ignored
+        assertEquals(1, detector.pickups());
     }
 
     @Test
-    public void aJamIsNotAPickupAndCountingResumesAfterIt() {
+    public void drivingVoltageSagIsCompensatedAndNeverCounts() {
+        // Reproduces Run 4's battery sag to 10.62 V during hard driving.
+        run(PickupDetector.SPIN_UP_MS + 200, 0.8, FREE * (12.4 / 12.0), 12.4, false);
+        run(400, 0.8, FREE * (10.62 / 12.0), 10.62, false);
+        run(400, 0.8, FREE * (12.2 / 12.0), 12.2, false);
+        assertEquals(0, detector.pickups());
+        assertEquals(PickupDetector.Load.EMPTY, detector.load());
+    }
+
+    @Test
+    public void recordedRun2StaircaseCountsAllFourBallsAndDetectsFull() {
+        // Reproduces the 2026-12-31 Run 2 trace (intake-1231-124327.csv):
+        // Empty ~1845 -> Ball 1 dip (-13%) -> Ball 2 permanent step (~1065, LOADED)
+        // -> Ball 3 dip (~930 -> ~1045) -> Ball 4 step (~905, FULL).
+        run(PickupDetector.SPIN_UP_MS + 1000, 0.8, 1860, 12.10, false);
+        assertEquals(0, detector.pickups());
+        assertEquals(PickupDetector.Load.EMPTY, detector.load());
+
+        // Ball 1: ~250 ms dip to 1600, recovers to 1800
+        run(260, 0.8, 1600, 12.02, false);
+        run(1500, 0.8, 1800, 12.07, false);
+        assertEquals(1, detector.pickups());
+        assertEquals(1, detector.estimatedHeld());
+        assertEquals(PickupDetector.Load.EMPTY, detector.load());
+
+        // Ball 2: plunges permanently to ~1040 (never recovers)
+        run(1200, 0.8, 1040, 11.72, false);
+        assertEquals(2, detector.pickups());
+        assertEquals(2, detector.estimatedHeld());
+        assertEquals(PickupDetector.Load.LOADED, detector.load());
+
+        // Ball 3: dips ~500 ms to ~920, recovers to ~1020
+        run(500, 0.8, 920, 11.66, false);
+        run(1000, 0.8, 1020, 11.69, false);
+        assertEquals(3, detector.pickups());
+        assertEquals(3, detector.estimatedHeld());
+        assertEquals(PickupDetector.Load.LOADED, detector.load());
+
+        // Ball 4: drops permanently to ~900 (FULL)
+        run(1000, 0.8, 900, 11.65, false);
+        assertEquals(4, detector.pickups());
+        assertEquals(4, detector.estimatedHeld());
+        assertEquals(PickupDetector.Load.FULL, detector.load());
+        assertTrue(detector.isFull());
+    }
+
+    @Test
+    public void fastBurstAndFullRestartReportFullImmediately() {
+        // Reproduces Run 3 (intake-1231-124404.csv): all 4 balls sucked in ~0.7 s,
+        // followed by stopping and restarting the intake while already full.
+        run(PickupDetector.SPIN_UP_MS, 0.8, 1280, 11.80, false);
+        run(250, 0.8, 1200, 11.75, false);
+        assertEquals(PickupDetector.Load.LOADED, detector.load());
+        assertEquals(2, detector.estimatedHeld());
+
+        run(300, 0.8, 780, 11.60, false);
+        assertEquals(PickupDetector.Load.FULL, detector.load());
+        assertEquals(4, detector.estimatedHeld());
+
+        // Stop and restart while still full: remains FULL.
+        run(500, 0, 0, 12.34, false);
+        run(PickupDetector.SPIN_UP_MS + 200, 0.8, 750, 11.60, false);
+        assertEquals(PickupDetector.Load.FULL, detector.load());
+        assertEquals(4, detector.estimatedHeld());
+    }
+
+    @Test
+    public void feedingExcludesLaunchDipsAndClearsHeldState() {
+        spinUp();
+        run(1200, 0.8, 880, 11.70, false);
+        assertTrue(detector.isFull());
+        int beforeFeed = detector.pickups();
+
+        // Launching runs the intake while feeding: must not count and must clear held.
+        run(500, 0.8, 1200, 11.80, true);
+        run(500, 0.8, 1800, 12.00, true);
+        assertEquals(beforeFeed, detector.pickups());
+        assertEquals(0, detector.estimatedHeld());
+        assertEquals(PickupDetector.Load.EMPTY, detector.load());
+    }
+
+    @Test
+    public void aDeadStallIsNotAPickupAndCountingResumesAfterIt() {
         spinUp();
         run(PickupDetector.MAX_DIP_MS + 200, 0.8, 0);
         assertTrue(detector.noSignal());
-        run(200, 0.8, FREE);
+        assertEquals(PickupDetector.Load.EMPTY, detector.load());
         assertEquals(0, detector.pickups());
-        run(100, 0.8, FREE * 0.7);
-        run(100, 0.8, FREE);
+
+        run(200, 0.8, FREE);
+        assertFalse(detector.noSignal());
+        run(120, 0.8, FREE * 0.85);
+        run(150, 0.8, FREE);
         assertEquals(1, detector.pickups());
     }
 
     @Test
-    public void ejectingAndStoppingNeverCount() {
+    public void ejectingClearsHeldAndNeverCounts() {
         spinUp();
-        run(1000, -0.6, -FREE);
-        run(100, -0.6, -FREE * 0.6);
+        run(120, 0.8, FREE * 0.85);
+        run(150, 0.8, FREE);
+        assertEquals(1, detector.estimatedHeld());
+
         run(500, -0.6, -FREE);
         run(500, 0, 0);
-        assertEquals(0, detector.pickups());
+        assertEquals(1, detector.pickups());
+        assertEquals(0, detector.estimatedHeld());
+        assertEquals(PickupDetector.Load.EMPTY, detector.load());
     }
 
     @Test
-    public void anUnpluggedEncoderIsReportedAndNeverCounts() {
+    public void anUnpluggedEncoderIsReportedAndNeverCountsOrFlagsFull() {
         run(PickupDetector.SPIN_UP_MS / 2, 0.8, 0);
         assertFalse(detector.noSignal());
         run(2000, 0.8, 0);
         assertTrue(detector.noSignal());
         assertEquals(0, detector.pickups());
+        assertEquals(0, detector.estimatedHeld());
+        assertEquals(PickupDetector.Load.EMPTY, detector.load());
     }
 }

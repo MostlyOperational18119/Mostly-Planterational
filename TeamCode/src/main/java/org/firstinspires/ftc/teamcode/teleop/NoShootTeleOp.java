@@ -54,8 +54,8 @@ public class NoShootTeleOp extends LinearOpMode {
     // Built in memory and written at STOP: a file write would stall the loop.
     private final StringBuilder log =
             new StringBuilder(
-                    "ms,intake_power,intake_ticks_per_s,baseline,pickups,transfer_power,"
-                            + "transfer_ticks_per_s,volts,marks\n");
+                    "ms,intake_power,intake_ticks_per_s,norm_12v,baseline,pickups,held,load,"
+                            + "transfer_power,transfer_ticks_per_s,volts,marks\n");
     private int marks;
 
     @Override
@@ -114,8 +114,11 @@ public class NoShootTeleOp extends LinearOpMode {
         log.append(System.nanoTime() / 1_000_000).append(',')
                 .append(robot.intake.power()).append(',')
                 .append(Math.round(robot.intake.velocity())).append(',')
+                .append(Math.round(robot.intake.normalizedSpeed())).append(',')
                 .append(Math.round(robot.intake.baseline())).append(',')   // NaN → 0
                 .append(robot.intake.pickups()).append(',')
+                .append(robot.intake.estimatedHeld()).append(',')
+                .append(robot.intake.load()).append(',')
                 .append(robot.transfer.power()).append(',')
                 .append(Math.round(robot.transfer.velocity())).append(',')
                 .append(Math.round(robot.battery.volts() * 100) / 100.0).append(',')

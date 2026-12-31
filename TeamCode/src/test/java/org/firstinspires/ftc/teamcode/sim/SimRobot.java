@@ -87,9 +87,13 @@ public final class SimRobot {
         mirrorCamera = mirrorWorld == null && !nativeMirror ? null : new FakeMirrorSource();
         if (mirrorCamera != null) mirrorCamera.online = true;
         follower = new Follower(localizer, drivetrain, new Foresight(foresight));
-        robot = new Robot(HubManager.NONE, follower, battery, new Intake(intakeMotor.motor, intakeServo.servo, rampServo.servo),
-                new Transfer(transferMotor.motor), new Outtake(outtakeMotor.motor, battery::volts),
-                new OutGate(outGateServo.servo), new Vision(camera),
+        Transfer transfer = new Transfer(transferMotor.motor);
+        OutGate outGate = new OutGate(outGateServo.servo);
+        robot = new Robot(HubManager.NONE, follower, battery,
+                new Intake(intakeMotor.motor, intakeServo.servo, rampServo.servo,
+                        battery::volts, () -> outGate.isOpen() || transfer.running()),
+                transfer, new Outtake(outtakeMotor.motor, battery::volts),
+                outGate, new Vision(camera),
                 mirrorCamera == null ? Mirror.none()
                         : new Mirror(mirrorCamera, nativeMirror ? Mirror.calibration() : mirrorWorld.cal, System::currentTimeMillis));
         follower.setPose(start);

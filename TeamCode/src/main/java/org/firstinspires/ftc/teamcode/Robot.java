@@ -112,10 +112,15 @@ public class Robot {
     /** The competition path: builds the Follower and puts every hub in MANUAL bulk caching. */
     public static Robot fromHardwareMap(HardwareMap hardwareMap) {
         Battery battery = Battery.fromHardwareMap(hardwareMap);
+        Transfer transfer = Transfer.fromHardwareMap(hardwareMap);
+        OutGate outGate = OutGate.fromHardwareMap(hardwareMap);
         return new Robot(new LynxHubs(hardwareMap), Constants.createFollower(hardwareMap),
-                battery, Intake.fromHardwareMap(hardwareMap), Transfer.fromHardwareMap(hardwareMap),
+                battery,
+                Intake.fromHardwareMap(hardwareMap, battery::volts,
+                        () -> outGate.isOpen() || transfer.running()),
+                transfer,
                 Outtake.fromHardwareMap(hardwareMap, battery::volts),
-                OutGate.fromHardwareMap(hardwareMap), Vision.fromHardwareMap(hardwareMap),
+                outGate, Vision.fromHardwareMap(hardwareMap),
                 Mirror.fromHardwareMap(hardwareMap));
     }
 

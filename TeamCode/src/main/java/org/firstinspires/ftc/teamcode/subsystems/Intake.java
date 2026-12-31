@@ -15,6 +15,7 @@ import org.firstinspires.ftc.teamcode.util.PickupDetector;
 import org.firstinspires.ftc.teamcode.util.Subsystem;
 import org.firstinspires.ftc.teamcode.util.WriteGate;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 
 /**
@@ -78,6 +79,8 @@ public class Intake implements Subsystem {
     private final DcMotorEx motor;
     private final Servo intakeServo;
     private final Servo ramp;
+    private final DoubleSupplier volts;
+    private final BooleanSupplier feeding;
     private final WriteGate powerGate = new WriteGate(WriteGate.MOTOR_POWER);
     private final WriteGate intakeServoGate = new WriteGate(WriteGate.SERVO_POSITION);
     private final WriteGate rampGate = new WriteGate(WriteGate.SERVO_POSITION);
@@ -101,13 +104,19 @@ public class Intake implements Subsystem {
 
     /** The competition path: the lookup and one-time motor configuration, at init. */
     public static Intake fromHardwareMap(HardwareMap hardwareMap) {
+        return fromHardwareMap(hardwareMap, () -> Battery.NOMINAL_VOLTS, () -> false);
+    }
+
+    /** Competition path wired to battery voltage and shot-feeding state for pickup detection. */
+    public static Intake fromHardwareMap(HardwareMap hardwareMap, DoubleSupplier volts,
+                                         BooleanSupplier feeding) {
         DcMotorEx motor = hardwareMap.get(DcMotorEx.class, "intake");
         Servo intakeServo = hardwareMap.get(Servo.class, "intakeServo");
         Servo ramp = hardwareMap.get(Servo.class, "ramp");
         motor.setDirection(DIRECTION);
         motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        return new Intake(motor, intakeServo, ramp);
+        return new Intake(motor, intakeServo, ramp, volts, feeding);
     }
 
     /**
@@ -117,9 +126,16 @@ public class Intake implements Subsystem {
      * only writes a servo again when a command changes its setpoint.
      */
     public Intake(DcMotorEx motor, Servo intakeServo, Servo ramp) {
+        this(motor, intakeServo, ramp, () -> Battery.NOMINAL_VOLTS, () -> false);
+    }
+
+    public Intake(DcMotorEx motor, Servo intakeServo, Servo ramp, DoubleSupplier volts,
+                  BooleanSupplier feeding) {
         this.motor = motor;
         this.intakeServo = intakeServo;
         this.ramp = ramp;
+        this.volts = volts;
+        this.feeding = feeding;
         intakeServoPosition = INTAKE_UP;
         rampPosition = RAMP_UP;
         if (intakeServoGate.changed(intakeServoPosition)) intakeServo.setPosition(intakeServoPosition);
@@ -130,7 +146,8 @@ public class Intake implements Subsystem {
     public void read() {
         velocity = motor.getVelocity();     // ticks/s, bulk-cached
         // power is still what write() last sent: commands change it after this.
-        pickups.update(System.nanoTime(), power, velocity);
+        pickups.update(System.nanoTime(), power, velocity,
+                volts.getAsDouble(), feeding.getAsBoolean());
     }
 
     @Override
@@ -144,8 +161,9 @@ public class Intake implements Subsystem {
     public void telemetry(TelemetryManager t) {
         t.addLine(String.format("intake: power %.2f  servo %.3f  ramp %.3f",
                 power, intakeServoPosition, rampPosition));
-        t.addLine(String.format("intake encoder: %.0f ticks/s  dip %.0f%%  pickups %d%s",
-                velocity, pickups.dip() * 100, pickups.pickups(),
+        t.addLine(String.format("intake encoder: %.0f t/s (%.0f@12V)  %s  held ~%d (pickups %d)%s",
+                velocity, pickups.normalizedSpeed(), pickups.load(), pickups.estimatedHeld(),
+                pickups.pickups(),
                 pickups.noSignal() ? "  NO SIGNAL (encoder cable? stalled?)" : ""));
     }
 
@@ -178,10 +196,30 @@ public class Intake implements Subsystem {
 
     /**
      * Balls counted through the intake since init; compare two readings to count over a time.
-     * Feeding a shot runs the intake too, so balls leaving the robot can count as well.
+     * Feeding a shot is excluded when wired through {@link org.firstinspires.ftc.teamcode.Robot}.
      */
     public int pickups() {
         return pickups.pickups();
+    }
+
+    /** Live estimate of balls held (0–4), fusing dips, sustained load, and full state. */
+    public int estimatedHeld() {
+        return pickups.estimatedHeld();
+    }
+
+    /** Current sustained intake load band ({@code EMPTY}, {@code LOADED}, {@code FULL}). */
+    public PickupDetector.Load load() {
+        return pickups.load();
+    }
+
+    /** True when the intake encoder indicates a full robot (4 balls). */
+    public boolean isFull() {
+        return pickups.isFull();
+    }
+
+    /** Speed normalized to 12 V and 0.8 power, ticks/s. */
+    public double normalizedSpeed() {
+        return pickups.normalizedSpeed();
     }
 
     public double intakeServoPosition() {

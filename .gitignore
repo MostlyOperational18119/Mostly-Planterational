@@ -90,3 +90,6 @@ lint/tmp/
 # Limelight Python pipeline tests
 __pycache__/
 limelight/.venv/
+
+# Pulled robot intake logs
+/intake-logs/

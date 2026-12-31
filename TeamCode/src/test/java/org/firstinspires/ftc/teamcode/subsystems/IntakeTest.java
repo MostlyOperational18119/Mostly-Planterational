@@ -222,14 +222,42 @@ public class IntakeTest {
         try {
             PickupDetector.SPIN_UP_MS = 0;
             intake.collect().schedule();
-            motor.setVelocity(2000);
+            motor.setVelocity(1825);
             for (int i = 0; i < 5; i++) cycle();
-            motor.setVelocity(1200);
+            motor.setVelocity(1550);
             cycle();
-            Thread.sleep((long) PickupDetector.MIN_DIP_MS + 5);
-            motor.setVelocity(2000);
+            Thread.sleep((long) PickupDetector.MIN_DIP_MS + 20);
+            motor.setVelocity(1825);
             cycle();
             assertEquals(1, intake.pickups());
+            assertEquals(1, intake.estimatedHeld());
+        } finally {
+            PickupDetector.SPIN_UP_MS = original;
+        }
+    }
+
+    @Test
+    public void feedingSuppressesIntakePickupCounting() throws InterruptedException {
+        double original = PickupDetector.SPIN_UP_MS;
+        boolean[] feeding = {true};
+        Intake wired = new Intake(motor.motor, intakeServo.servo, ramp.servo,
+                () -> Battery.NOMINAL_VOLTS, () -> feeding[0]);
+        try {
+            PickupDetector.SPIN_UP_MS = 0;
+            wired.collect().schedule();
+            motor.setVelocity(1825);
+            for (int i = 0; i < 5; i++) {
+                wired.read();
+                Scheduler.execute();
+                wired.write();
+            }
+            motor.setVelocity(1200);
+            wired.read();
+            Thread.sleep((long) PickupDetector.MIN_DIP_MS + 20);
+            motor.setVelocity(1825);
+            wired.read();
+            assertEquals(0, wired.pickups());
+            assertEquals(0, wired.estimatedHeld());
         } finally {
             PickupDetector.SPIN_UP_MS = original;
         }
