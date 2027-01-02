@@ -44,6 +44,11 @@ import org.firstinspires.ftc.teamcode.vision.MirrorFrame;
  * raises the ramp and sets {@code intakeServo} for the ball's type; with no target (no mirror,
  * no localizer, nothing mapped) the sticks drive as normal and the servos stay where the
  * D-pad put them. With no alliance chosen it chases pollen only. A launch takes precedence.
+ * Once the intake's encoder reads full (4 held, {@code Intake.knownFull()}) the assist stops
+ * chasing and the sticks drive as normal.
+ *
+ * <p>The gamepad rumbles once when the intake reads full, and the status line shows the
+ * encoder's held estimate.
  *
  * <p>During init, D-pad left selects Toggle (default) and right selects Direct.
  * In Toggle, up toggles the ramp and right toggles intake height. B + right selects nectar.
@@ -68,6 +73,8 @@ import org.firstinspires.ftc.teamcode.vision.MirrorFrame;
 public class DriveTeleOp extends LinearOpMode {
 
     private static final double SNAP_TIMEOUT_MS = 1500;
+    /** Rumble when the intake reads full, ms. */
+    private static final int FULL_RUMBLE_MS = 400;
 
     private Alliance alliance;
     /** The collect assist's target, or null; updated by the assist each cycle. */
@@ -106,6 +113,7 @@ public class DriveTeleOp extends LinearOpMode {
         Command forPollen = robot.intake.setForPollen();
         Command forNectar = robot.intake.setForNectar();
         MirrorFrame.BallType servoType = null;
+        boolean wasFull = false;
 
         while (opModeInInit()) {
             // xWasPressed, not x: it consumes the press, which would otherwise still be latched
@@ -170,6 +178,9 @@ public class DriveTeleOp extends LinearOpMode {
                 Timeouts.limit(robot.drive.turnTo(0), SNAP_TIMEOUT_MS).schedule();
             }
             robot.cycle();
+            boolean full = robot.intake.knownFull();
+            if (full && !wasFull) gamepad1.rumble(FULL_RUMBLE_MS);
+            wasFull = full;
         }
 
         Scheduler.reset();
@@ -186,7 +197,8 @@ public class DriveTeleOp extends LinearOpMode {
 
     /** The chase toward the assist's target, or the driver's sticks with no target. */
     private DrivePowers collectAssistPowers(Robot robot) {
-        if (Constants.LOCALIZER_INSTALLED && !robot.drive.localizationLost()) {
+        if (Constants.LOCALIZER_INSTALLED && !robot.drive.localizationLost()
+                && !robot.intake.knownFull()) {
             Pose pose = robot.drive.pose();
             BallMap.Piece nearest = robot.mirror.nearestCollectible(alliance, pose.x(), pose.y());
             collectTarget = ChaseTarget.select(collectTarget, robot.mirror.balls(), nearest,
@@ -207,6 +219,13 @@ public class DriveTeleOp extends LinearOpMode {
     }
 
     private String collectStatus(Robot robot) {
+        String held = String.format("held ~%d (%s)  ", robot.intake.estimatedHeld(),
+                robot.intake.load());
+        if (robot.intake.knownFull()) return held + "FULL — not chasing";
+        return held + chaseStatus(robot);
+    }
+
+    private String chaseStatus(Robot robot) {
         BallMap.Piece target = collectTarget;
         if (target != null) {
             Pose pose = robot.drive.pose();

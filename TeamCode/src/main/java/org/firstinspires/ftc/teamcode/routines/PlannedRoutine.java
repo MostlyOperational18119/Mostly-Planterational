@@ -43,7 +43,9 @@ import java.util.function.Consumer;
  *   <li><b>The up CELL</b>: read from vision every cycle; whenever one is seen it is believed
  *       until the next shot, which may tip the HIVE.
  *   <li><b>What it holds</b>: the preload, plus each pickup's expected count and each floor
- *       ball the chase saw collected, zero after a shot. Nothing on the robot counts pieces yet.
+ *       ball the chase saw collected, zero after a shot — raised, at each decision, to what the
+ *       intake's encoder counts ({@link #fuseHeld}), never lowered by it. Pickups end their
+ *       dwell, and a line sweep its drive, once the intake reads full.
  *   <li><b>Floor balls</b>: the mirror camera's mapped collectible balls, at each decision,
  *       while the pose and the camera are good. A ball whose chase came back empty is skipped
  *       until a ball is collected, so an unreachable one cannot be chosen over and over.
@@ -244,6 +246,16 @@ public final class PlannedRoutine {
         }
     }
 
+    /**
+     * The held count to plan with: the bookkept one, raised to what the intake's encoder
+     * counts. Only raised — the encoder starts at 0 with the preload aboard, and a missed dip
+     * would undercount — and never past the possession limit. Erring high is the safe side: the
+     * planner then shoots early rather than collecting a fifth piece.
+     */
+    static int fuseHeld(int bookkept, int sensed) {
+        return Math.min(GameRules.MAX_POSSESSION, Math.max(bookkept, sensed));
+    }
+
     /** Believes whichever CELL vision sees up, mapped into the alliance frame, until the next shot. */
     private void see() {
         Cell seen = r.vision.upCell(alliance);
@@ -267,6 +279,7 @@ public final class PlannedRoutine {
         ballCollected = 0;
         see();
         mapBalls();
+        situation.held = fuseHeld(situation.held, r.intake.sensedHeld());
         situation.pose = r.drive.pose();
         situation.elapsedMs = (System.nanoTime() - startNanos) / 1e6;
         situation.deadlineMs = deadlineMs;
@@ -462,19 +475,22 @@ public final class PlannedRoutine {
                     return now - bestAt[0] >= LINE_STALL_MS * 1e6;
                 }),
                 Timeouts.command(Planner.collectMs(pickup) * DRIVE_TIMEOUT_FACTOR + DRIVE_SLACK_MS),
+                Commands.waitUntil(r.intake::knownFull),
                 openLoop(r, () -> LINE_SWEEP_POWER,
                         () -> clamp(-LINE_CROSS_KP * cross.getAsDouble(), LINE_CROSS_MAX),
                         ax, ay, lane.heading()));
         Command reportEnd = Commands.instant(() -> {
             double left = len - along.getAsDouble();
-            if (left > 0.5 * len) onMiss.run();
+            boolean full = r.intake.knownFull();
+            if (left > 0.5 * len && !full) onMiss.run();
             report.accept(String.format("%s: %s, %.1f in left, %.1f in off the lane", pickup.name,
-                    left <= LINE_STOP_TOLERANCE_IN ? "in range" : "stopped short", left,
+                    full ? "full" : left <= LINE_STOP_TOLERANCE_IN ? "in range" : "stopped short", left,
                     cross.getAsDouble()));
         });
         return Groups.sequential(r.intake.rampUp(), r.intake.setForPollen(),
                 Groups.deadline(Groups.sequential(slide, sweep, reportEnd,
-                        Commands.waitMs(Planner.dwellMs(pickup))), r.intake.collect()),
+                        Groups.race(Commands.waitMs(Planner.dwellMs(pickup)),
+                                Commands.waitUntil(r.intake::knownFull))), r.intake.collect()),
                 r.intake.setWall());
     }
 
@@ -659,7 +675,8 @@ public final class PlannedRoutine {
                 Commands.waitMs(Planner.FLOWER_DEPLOY_MS),
                 Groups.deadline(Groups.sequential(
                         Groups.race(approach, Commands.waitUntil(timeToRetreat)), reportEnd,
-                        Groups.race(Commands.waitMs(Planner.dwellMs(pickup)), Commands.waitUntil(timeToRetreat))),
+                        Groups.race(Commands.waitMs(Planner.dwellMs(pickup)), Commands.waitUntil(timeToRetreat),
+                                Commands.waitUntil(r.intake::knownFull))),
                         r.intake.collect()),
                 retreat, Commands.conditional(() -> aligned(r.drive.pose(), from),
                         r.intake.setWall(), Commands.instant(() -> {

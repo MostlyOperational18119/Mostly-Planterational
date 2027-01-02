@@ -6,6 +6,12 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+
 public class PickupDetectorTest {
 
     private static final double FREE = PickupDetector.FREE_SPEED_12V;
@@ -208,5 +214,86 @@ public class PickupDetectorTest {
         assertEquals(0, detector.pickups());
         assertEquals(0, detector.estimatedHeld());
         assertEquals(PickupDetector.Load.EMPTY, detector.load());
+    }
+
+    /**
+     * Replays a recorded trace (resources/intake/: ms, intake power, ticks/s, transfer power,
+     * volts), one update per logged cycle, as the robot ran it.
+     */
+    private void replay(String resource) throws IOException {
+        InputStream in = getClass().getResourceAsStream("/intake/" + resource);
+        if (in == null) throw new IOException("missing test resource " + resource);
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            r.readLine();                                            // header
+            for (String line; (line = r.readLine()) != null; ) {
+                String[] c = line.split(",");
+                now = Long.parseLong(c[0]) * 1_000_000L + 1_000_000_000L;
+                detector.update(now,
+                        Double.parseDouble(c[1]), Double.parseDouble(c[2]),
+                        Double.parseDouble(c[4]), Math.abs(Double.parseDouble(c[3])) > 0.1);
+            }
+        }
+    }
+
+    @Test
+    public void recordedThirdBallStepOnAJitteryPlateauCounts() throws IOException {
+        // 2027-01-02, intake-0102-095747.csv: three balls one by one — a dip (1765 -> 1606),
+        // a step to ~1170 (LOADED), then a ~11% step to ~1020. The last step's sample at
+        // MAX_DIP_MS read 8.8% (the plateau jitters ±3%), under STEP_FRACTION, so the robot
+        // counted 2. Then a stop and a restart with the three still held.
+        replay("intake-0102-095747-three-balls.csv");
+        assertEquals(3, detector.pickups());
+        assertEquals(3, detector.estimatedHeld());
+        assertEquals(PickupDetector.Load.LOADED, detector.load());
+        assertFalse(detector.isFull());
+    }
+
+    @Test
+    public void recordedFourBallsOneByOneCountFour() throws IOException {
+        // 2027-01-02, intake-0102-101026.csv, X pressed as each ball went in: a dip, a step to
+        // ~1170 (LOADED), a step to ~1050, a step to ~915 (FULL) that relaxes to ~1030. The
+        // robot, judging steps on one sample, missed the fourth and fell to 3 as FULL released.
+        replay("intake-0102-101026-four-balls.csv");
+        assertEquals(4, detector.pickups());
+        assertEquals(4, detector.estimatedHeld());
+    }
+
+    @Test
+    public void recordedFourthBallEasingInCountsAgainstTheSpeedBeforeIt() throws IOException {
+        // 2027-01-02, intake-0102-101553.csv, X pressed for each of four balls. The fourth eases
+        // the speed from ~1128 to ~1008 and never reaches the FULL band (958). The baseline sank
+        // from 1123 to 1090 before the dip opened, so the step read 7.8% and the robot counted 3.
+        replay("intake-0102-101553-four-balls-gradual.csv");
+        assertEquals(4, detector.pickups());
+        assertEquals(4, detector.estimatedHeld());
+    }
+
+    @Test
+    public void fullStaysFourHeldWhenTheBallsSettleAndTheSpeedRecovers() throws IOException {
+        // 2027-01-02, intake-0102-100936.csv: four balls, the first two together, so only three
+        // slowdowns are counted and FULL alone knows about the fourth.
+        replay("intake-0102-100936-four-balls-two-merged.csv");
+        assertEquals(3, detector.pickups());
+        assertTrue(detector.isFull());
+        assertEquals(4, detector.estimatedHeld());
+
+        // Then they settle to ~1035, as four did in intake-0102-101026.csv: FULL releases, but no
+        // ball can have left without a feed or an eject.
+        run(1000, 0.8, 1035);
+        assertEquals(PickupDetector.Load.LOADED, detector.load());
+        assertEquals(4, detector.estimatedHeld());
+
+        run(100, -0.6, 900);
+        assertEquals(0, detector.estimatedHeld());
+    }
+
+    @Test
+    public void recordedShallowFirstBallAndOverlappingFourthCount() throws IOException {
+        // 2027-01-02, intake-0102-103621.csv, X pressed for each of four balls. The first read
+        // only 7.8% below the baseline, and the fourth landed inside the third's dip, leaving 8%.
+        // With an 8.5% threshold the robot counted 2.
+        replay("intake-0102-103621-four-balls-shallow.csv");
+        assertEquals(4, detector.pickups());
+        assertEquals(4, detector.estimatedHeld());
     }
 }

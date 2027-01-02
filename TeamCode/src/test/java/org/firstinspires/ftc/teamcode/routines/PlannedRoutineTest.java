@@ -379,4 +379,13 @@ public class PlannedRoutineTest {
             tuning.restore();
         }
     }
+
+    @Test
+    public void theIntakeCountOnlyRaisesTheHeldCountAndNeverPastTheLimit() {
+        assertEquals("preload kept while the encoder has counted nothing",
+                GameRules.PRELOAD_COUNT, PlannedRoutine.fuseHeld(GameRules.PRELOAD_COUNT, 0));
+        assertEquals(3, PlannedRoutine.fuseHeld(1, 3));
+        assertEquals(GameRules.MAX_POSSESSION, PlannedRoutine.fuseHeld(2, GameRules.MAX_POSSESSION));
+        assertEquals(GameRules.MAX_POSSESSION, PlannedRoutine.fuseHeld(GameRules.MAX_POSSESSION + 1, 0));
+    }
 }

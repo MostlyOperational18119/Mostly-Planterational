@@ -93,7 +93,7 @@ public final class Planner {
         public Pose start;
         public Pose pose;
         public double elapsedMs, deadlineMs;
-        /** Pieces held: an estimate, since nothing on the robot counts them. */
+        /** Pieces held: an estimate, bookkept by PlannedRoutine and raised to the intake encoder's count. */
         public int held = GameRules.PRELOAD_COUNT;
         /** The side vision last saw up, or null if unknown (not seen since the last shot). */
         public Cell.Side up;

@@ -34,6 +34,9 @@ import java.util.function.IntConsumer;
  * <p>A ball counts as collected when the map drops it after the robot came within
  * {@link BallMap#OUR_RADIUS_IN} of it (the map drops a piece the robot drives over). A ball
  * dropped out of reach does not count.
+ *
+ * <p>Every chase ends as soon as the intake's encoder reads full ({@code Intake.knownFull()}):
+ * 4 is the possession limit, and the robot holds no more.
  */
 @Configurable
 public final class CollectRoutines {
@@ -195,6 +198,8 @@ public final class CollectRoutines {
                     return "ball " + lockedId + " gone out of reach";
                 }
             }
+            // Checked after counting, so the ball that filled it is credited.
+            if (robot.intake.knownFull()) return "full";
 
             BallMap.Piece next;
             if (lockedId != ANY) {

@@ -26,7 +26,9 @@ import java.util.function.DoubleSupplier;
  * {@link #write()} flushes them, gated, in phase 5. Nothing else touches the hardware.
  *
  * <p>The motor stays open loop, but its encoder is read for {@link PickupDetector}, which counts
- * balls from the dips they make in its speed ({@link #pickups()}). Nothing acts on the count yet.
+ * balls from the dips and sustained slowdowns they make in its speed. Routines act on it through
+ * {@link #sensedHeld()} (the planner's held count never drops below it) and {@link #knownFull()}
+ * (collecting stops with 4 held); {@link #ACT_ON_COUNT} switches both off.
  *
  * <p>{@link #collect()} and {@link #eject()} run <em>for as long as they are scheduled</em> and
  * zero the motor when they end, however they end. That makes the intake's duration a property
@@ -75,6 +77,12 @@ public class Intake implements Subsystem {
     // Panels-editable; a command reads them when it starts, so an edit applies on the next press.
     public static double COLLECT_POWER = 0.8;
     public static double EJECT_POWER = -0.6;
+
+    /**
+     * Panels: false makes {@link #sensedHeld()} and {@link #knownFull()} report nothing, so
+     * routines ignore the encoder's ball count (telemetry still shows it) — to rule it out.
+     */
+    public static boolean ACT_ON_COUNT = true;
 
     private final DcMotorEx motor;
     private final Servo intakeServo;
@@ -215,6 +223,16 @@ public class Intake implements Subsystem {
     /** True when the intake encoder indicates a full robot (4 balls). */
     public boolean isFull() {
         return pickups.isFull();
+    }
+
+    /** {@link #estimatedHeld()} for routines to act on; 0 while {@link #ACT_ON_COUNT} is off. */
+    public int sensedHeld() {
+        return ACT_ON_COUNT ? pickups.estimatedHeld() : 0;
+    }
+
+    /** {@link #isFull()} for routines to act on; false while {@link #ACT_ON_COUNT} is off. */
+    public boolean knownFull() {
+        return ACT_ON_COUNT && pickups.isFull();
     }
 
     /** Speed normalized to 12 V and 0.8 power, ticks/s. */

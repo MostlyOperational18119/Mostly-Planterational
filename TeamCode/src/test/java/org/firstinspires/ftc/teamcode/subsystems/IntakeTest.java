@@ -270,4 +270,45 @@ public class IntakeTest {
         intake.stop();
         assertEquals(0.0, motor.power(), 0.0);
     }
+
+    /** Collecting with the speed in the full band: 4 held, and routines told so. */
+    private void fill() throws InterruptedException {
+        intake.collect().schedule();
+        cycle();                                           // writes the collect power
+        motor.setVelocity(700);                            // < FULL_FRACTION of free speed
+        long end = System.nanoTime()
+                + (long) ((PickupDetector.SPIN_UP_MS + PickupDetector.FULL_HOLD_MS + 100) * 1e6);
+        while (System.nanoTime() < end) {
+            cycle();
+            Thread.sleep(5);
+        }
+    }
+
+    @Test
+    public void aFullIntakeIsReportedToRoutines() throws InterruptedException {
+        boolean act = Intake.ACT_ON_COUNT;
+        try {
+            Intake.ACT_ON_COUNT = true;
+            fill();
+            assertTrue(intake.isFull());
+            assertTrue(intake.knownFull());
+            assertEquals(4, intake.sensedHeld());
+        } finally {
+            Intake.ACT_ON_COUNT = act;
+        }
+    }
+
+    @Test
+    public void actOnCountOffHidesTheCountFromRoutinesButNotTelemetry() throws InterruptedException {
+        boolean act = Intake.ACT_ON_COUNT;
+        try {
+            Intake.ACT_ON_COUNT = false;
+            fill();
+            assertTrue(intake.isFull());
+            assertFalse(intake.knownFull());
+            assertEquals(0, intake.sensedHeld());
+        } finally {
+            Intake.ACT_ON_COUNT = act;
+        }
+    }
 }

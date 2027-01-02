@@ -35,6 +35,7 @@ public class CollectRoutinesTest {
 
     private final double maxSpeed = ChaseController.MAX_SPEED;
     private final double maxTurn = ChaseController.MAX_TURN;
+    private final double stallMs = CollectRoutines.STALL_MS;
     private int collected = -1;
     private String report;
 
@@ -42,6 +43,7 @@ public class CollectRoutinesTest {
     public void stop() {
         ChaseController.MAX_SPEED = maxSpeed;
         ChaseController.MAX_TURN = maxTurn;
+        CollectRoutines.STALL_MS = stallMs;
         Scheduler.reset();
         sim.robot.stop();
     }
@@ -232,6 +234,24 @@ public class CollectRoutinesTest {
         assertEquals(0, collected);
         assertTrue(report, report.contains("stalled"));
         assertEquals(Intake.INTAKE_UP, sim.robot.intake.intakeServoPosition(), 0);
+        assertReleased();
+    }
+
+    @Test
+    public void aChaseEndsWhenTheIntakeReadsFull() {
+        clearOfTheHives();
+        world.ball(BallType.POLLEN, 62, 24);
+        confirmBalls(1);
+        ChaseController.MAX_SPEED = 0;           // never reaches the ball: only "full" ends it
+        ChaseController.MAX_TURN = 0;
+        CollectRoutines.STALL_MS = 10_000;       // and not the stall guard
+        sim.intakeMotor.setVelocity(700);        // in the full band once the intake runs
+        Command collect = collectBall(idNear(62, 24), 5000);
+        collect.schedule();
+        assertTrue(sim.cycleUntil(() -> !collect.isScheduled(), 3000));
+        assertEquals(0, collected);
+        assertTrue(report, report.contains("full"));
+        assertEquals(0, sim.intakeMotor.power(), 0);
         assertReleased();
     }
 

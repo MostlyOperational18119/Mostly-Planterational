@@ -24,7 +24,8 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     drive from three axes or one DrivePowers supplier (teleopDrive, suspends),
 │                     robotCentric (ends when interrupted, for routines)
 │                     Intake.java — one open-loop motor ("intake"), collect/eject/off; its encoder
-│                     feeds PickupDetector (pickups() — shown, nothing acts on it yet)
+│                     feeds PickupDetector: sensedHeld() raises the planner's held count,
+│                     knownFull() ends collecting at 4 (ACT_ON_COUNT, Panels, switches both off)
 │                     Transfer.java — open-loop motor ("transfer") lifting pollen into the
 │                     flywheel, feed/reverse/off
 │                     Outtake.java — flywheel ("outtake"), velocity control in write();
@@ -76,8 +77,9 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     PoseHistory.java — wall-clock-keyed poses: heading for latency correction,
 │                     whole pose for placing mirror frames
 │                     AimController.java — chassis aim law (P + kS, capped), Panels-tunable
-│                     PickupDetector.java — counts balls from dips in the intake motor's speed;
-│                     thresholds are guesses until measured with "Intake Test"'s CSV log
+│                     PickupDetector.java — balls held from the intake motor's speed, normalized
+│                     to 12 V: transient dips count, sustained slowdowns read LOADED (2+) / FULL
+│                     (4); calibrated on the robot's "Intake Test" CSV traces (2026-12-31)
 │                     ShotMap.java — launch speed by distance, interpolated measured table
 │                     RangeController.java — drives to the shooting distance on vision range
 │                     ChaseController.java — steers the intake (front, INTAKE_DIRECTION 0) onto
@@ -98,6 +100,7 @@ TeamCode/src/main/java/org/firstinspires/ftc/teamcode/
 │                     collect at a preset pickup / collect a floor ball / carry / park, from
 │                     pose, time left, pieces held (estimated), which CELL is up and the
 │                     mapped floor balls (Situation.balls; none = the plan without them)
+│                     held = bookkept count, raised to the intake encoder's (fuseHeld)
 │                     PlannedRoutine.java — runs the planner's steps, building each path when
 │                     it decides; never turns within a robot radius of a wall. Floor balls
 │                     from Mirror at each decision; a ball is chased directly when near and
@@ -195,6 +198,12 @@ architecture doc's implementation order (§10) has code; what is left needs the 
   autos set the mirror's map to the field frame and collect floor balls when the rules above
   allow. `ChaseController`'s gains, `Planner.BALL_COLLECT_MS`/`CHASE_IN_PER_S` and
   `CollectRoutines.LOOKAHEAD_IN` are estimates to check on the robot.
+- **Balls held** (intake encoder, `PickupDetector`): calibrated on bench traces, not yet run in
+  a match. The planner plans with the larger of its bookkept count and `Intake.sensedHeld()`
+  (the encoder starts at 0 with the preload aboard, so it only ever raises the count); chases,
+  line sweeps and pickup dwells end on `Intake.knownFull()`; TeleOp rumbles once on full and
+  the collect assist stops chasing. If the count misbehaves, `Intake.ACT_ON_COUNT = false`
+  (Panels) takes it out of every decision; telemetry still shows it.
 - **Step 7:** the latency correction is live now the Pinpoint is in, but untested on the
   robot; once it is, `AimController`'s gains can go up.
   `Robot.LATENCY_CORRECTION` (Panels) switches it off to rule it in or out. Aiming has

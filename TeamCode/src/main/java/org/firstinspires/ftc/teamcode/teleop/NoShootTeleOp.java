@@ -65,8 +65,11 @@ public class NoShootTeleOp extends LinearOpMode {
         Robot robot = Robot.fromHardwareMap(hardwareMap)
                 .withTelemetry(PanelsTelemetry.INSTANCE.getTelemetry(), telemetry);
         IntakeControls intakeControls = new IntakeControls(robot.intake);
-        robot.withStatus(() -> intakeControls.guide(opModeInInit())
-                + "\nX: mark a ball going in (" + marks + " marked)");
+        // First, so it is on the Driver Station's screen without scrolling.
+        robot.withStatus(() -> "ROBOT HOLDS: " + robot.intake.estimatedHeld() + "  ("
+                + robot.intake.pickups() + " counted in, " + robot.intake.load() + ")"
+                + "\nYOU MARKED: " + marks + "  (X as each ball goes in)\n"
+                + intakeControls.guide(opModeInInit()));
         robot.follower.setPose(Pose.zero());
 
         // Built once, before the match: it reads the gamepad through suppliers each cycle.

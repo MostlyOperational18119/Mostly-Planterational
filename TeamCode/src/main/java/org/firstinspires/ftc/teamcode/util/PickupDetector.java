@@ -40,14 +40,25 @@ public final class PickupDetector {
     public static double SPIN_UP_MS = 320;
     /** Measured empty intake speed at 12 V and 0.8 power, ticks/s (Runs 1–2: 1805–1845). */
     public static double FREE_SPEED_12V = 1825;
-    /** A transient dip starts this fraction below the running baseline, and ends at half of it. */
-    public static double DIP_FRACTION = 0.085;
-    /** A sustained drop of at least this fraction (without stalling) counts as a load step. */
-    public static double STEP_FRACTION = 0.10;
+    /**
+     * A transient dip starts this fraction below the running baseline, and ends at half of it.
+     * Balls read as little as 7.8% here; with none entering, 750 ms averages move at most 1.7%.
+     * This, {@link #STEP_FRACTION} and {@link #MAX_DIP_MS} sit mid-way in the range that counts
+     * every recorded run right (4.5–7.5%, 6–7%, 750–800 ms; 2026-12-31 and 2027-01-02 logs).
+     */
+    public static double DIP_FRACTION = 0.06;
+    /**
+     * A sustained drop of at least this fraction (without stalling) counts as a load step. Judged
+     * on the dip's <em>average</em>, not its last sample (the plateau jitters ±3%), against the
+     * speed <em>before</em> the ball arrived, not the baseline when the dip opened: a ball that
+     * eases in drags the baseline down with it first. On 2027-01-02 a fourth ball's 10.5% step
+     * read 7.8% that way and was lost.
+     */
+    public static double STEP_FRACTION = 0.07;
     /** A shorter transient dip is noise. */
     public static double MIN_DIP_MS = 80;
     /** Past this duration, a non-stalled dip resolves as a permanent load step and re-baselines. */
-    public static double MAX_DIP_MS = 750;
+    public static double MAX_DIP_MS = 775;
     /** Minimum time between consecutive counted pickups, preventing multi-stage double-counts. */
     public static double COOLDOWN_MS = 250;
     /** Time constant of the running baseline's EMA outside dips. */
@@ -68,9 +79,14 @@ public final class PickupDetector {
     private long lastNanos;
     private double normalizedSpeed;
     private double baseline = Double.NaN;
+    /** The baseline when the speed was last at or above it: the plateau before a ball slows it. */
+    private double plateau = Double.NaN;
     private double dip;
     private boolean inDip;
     private long dipSince;
+    /** Normalized speeds over the current dip, all of it and its second half. */
+    private double dipSum, dipLateSum;
+    private int dipCount, dipLateCount;
     private long lastCountNanos = Long.MIN_VALUE;
     private boolean noSignal;
     private boolean loaded;
@@ -139,16 +155,27 @@ public final class PickupDetector {
 
         if (Double.isNaN(baseline)) {
             baseline = norm;
+            plateau = norm;
             return;
         }
 
         dip = 1 - norm / baseline;
         if (inDip) {
             double dipMs = (nowNanos - dipSince) / 1e6;
+            dipSum += norm;
+            dipCount++;
+            if (dipMs >= MAX_DIP_MS / 2) {
+                dipLateSum += norm;
+                dipLateCount++;
+            }
             if (dipMs > MAX_DIP_MS) {
-                if (dip >= STEP_FRACTION) countPickup(nowNanos);
-                baseline = norm;
-                dip = 0;
+                double before = Math.max(baseline, plateau);
+                if (1 - (dipSum / dipCount) / before >= STEP_FRACTION) countPickup(nowNanos);
+                if (full) heldSinceClear = 4;
+                // The new plateau: the dip's second half, past the plunge into it.
+                baseline = dipLateCount > 0 ? dipLateSum / dipLateCount : norm;
+                plateau = baseline;
+                dip = 1 - norm / baseline;
                 inDip = false;
             } else if (dip < DIP_FRACTION / 2) {
                 inDip = false;
@@ -157,8 +184,17 @@ public final class PickupDetector {
         } else if (dip > DIP_FRACTION) {
             inDip = true;
             dipSince = nowNanos;
+            dipSum = norm;
+            dipCount = 1;
+            dipLateSum = 0;
+            dipLateCount = 0;
         } else {
             baseline += (norm - baseline) * (1 - Math.exp(-elapsedMs / BASELINE_MS));
+            if (norm >= baseline) plateau = baseline;
+            // Settled in the full band, not passing through it in a third ball's dip: remember
+            // the four when they shift and FULL releases. None can leave without a feed or an
+            // eject, and two that arrived together were counted as one.
+            if (full && norm < FREE_SPEED_12V * FULL_FRACTION) heldSinceClear = 4;
         }
     }
 
@@ -204,6 +240,7 @@ public final class PickupDetector {
 
     private void restartDip() {
         baseline = Double.NaN;
+        plateau = Double.NaN;
         dip = 0;
         inDip = false;
     }
